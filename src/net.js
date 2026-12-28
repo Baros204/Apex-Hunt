@@ -7,7 +7,7 @@
 // Ein kostenloser öffentlicher PeerJS-Server vermittelt nur den Verbindungsaufbau,
 // die Spieldaten laufen direkt zwischen den Browsern.
 
-const NET_PREFIX = 'apex-hunt-v1-';
+const NET_PREFIX = 'apex-hunt-v2-';
 const NET_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';  // ohne I, O, 0, 1 (Verwechslungsgefahr)
 const NET_CODE_LEN = 5;
 const NET_MAX_PLAYERS = 4;
@@ -16,7 +16,7 @@ const PEERJS_URL = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
 
 // Felder, die nie übertragen werden (lokale Objekte, Funktionen, nur für den Host wichtig)
 const NET_SKIP = new Set(['ctrl', 'weapon', 'type', 'entry', 'lastAtk', 'lastBump', 'vis', 'target',
-  'aggro', 'retargetT', 'netX', 'netY', 'netF', 'hasNet']);
+  'aggro', 'retargetT', 'netX', 'netY', 'netF', 'hasNet', 'moveFrom']);
 
 function netReplacer(k, v) {
   if (NET_SKIP.has(k)) return undefined;
@@ -28,9 +28,9 @@ function netReplacer(k, v) {
 
 // Felder von Spielern/Monster, die nur der Host zum Rechnen braucht (spart Bandbreite)
 const NET_HOST_ONLY = new Set(['moveAngle', 'stDelay', 'stunDur', 'vx', 'vy', 'kbx', 'kby', 'inX', 'inY',
-  'dodgeBuf', 'combo', 'comboTimer', 'queued', 'msgCd', 'freeze', 'farT', 'behindT', 'nextAtk', 'staggerAcc',
+  'dodgeBuf', 'healBuf', 'whetBuf', 'whetN', 'moveCost', 'koAcc', 'koMax', 'legAcc', 'legMax', 'combo', 'comboTimer', 'queued', 'msgCd', 'freeze', 'farT', 'behindT', 'nextAtk', 'staggerAcc',
   'staggerThreshold', 'roarPushed', 'dmgMult', 'delayMult', 'staggerMult', 'players', 'stateDur',
-  'lastWeak', 'resonanceCd', 'fatigue', 'reviveLast', 'reviving', 'rollAtk', 'perfectDone', 'chargeHead', 'cdT', 'poisonTick', 'beamT']);
+  'lastWeak', 'resonanceCd', 'fatigue', 'reviveLast', 'reviving', 'rollAtk', 'perfectDone', 'cdT', 'poisonTick', 'beamT']);
 
 function packEntity(e) {
   const o = {};

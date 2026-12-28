@@ -49,11 +49,45 @@ function drawStars(ctx, x, y, n, max, color) {
 }
 
 
+// Eingabefolge als Tastenkappen: 'L', 'R', 'B' (= L+R), 'h' davor = halten. Gibt die Breite zurück.
+function drawKeys(ctx, seq, x, y, size = 13) {
+  const x0 = x;
+  for (const k of seq.split(' ')) {
+    const label = k.replace('h', '').replace('B', 'L+R');
+    const hold = k[0] === 'h';
+    ctx.font = `bold ${size}px ${FONT}`;
+    const w = ctx.measureText(label).width + 12;
+    const h = size + 7;
+    ctx.fillStyle = label === 'L' ? '#3d5f86' : label === 'R' ? '#86503d' : '#6d4a86';
+    roundRectPath(ctx, x, y - h / 2, w, h, 4);
+    ctx.fill();
+    if (hold) {                       // halten: heller Balken unter der Taste
+      ctx.fillStyle = '#ffe9c0';
+      ctx.fillRect(x + 2, y + h / 2 + 1, w - 4, 2.5);
+    }
+    drawText(ctx, label, x + w / 2, y + 0.5, { size, weight: 'bold', align: 'center', color: '#ffffff' });
+    x += w + 4;
+  }
+  return x - x0;
+}
+
+function drawComboList(ctx, w, x, y, rowH, nameX) {
+  w.combos.forEach(([seq, name], i) => {
+    drawKeys(ctx, seq, x, y + i * rowH);
+    drawText(ctx, name, x + nameX, y + i * rowH, { size: 15, color: '#e8dccb' });
+  });
+  return y + w.combos.length * rowH;
+}
+
+const MONSTER_ROWS = 5;   // sichtbare Zeilen der Monsterliste
+
 const UI = {
   trailP: 1,
   trailM: 1,
   weaponIndex: 0,
   monsterIndex: 0,
+  monsterScroll: 0,   // oberste sichtbare Zeile der Monsterliste
+  wheelRest: 0,       // angefangene Mausrad-Raste
   arenaIndex: 0,
   cards: [],
   previews: {},
@@ -89,7 +123,7 @@ const UI = {
     const m = game.monster;
 
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    roundRectPath(ctx, 14, 14, 344, 86, 8);
+    roundRectPath(ctx, 14, 14, 344, 124, 8);
     ctx.fill();
     const title = game.mp ? `${p.name} · ${p.weapon.name}` : p.weapon.name;
     drawText(ctx, title, 28, 32, { size: 16, weight: 'bold', color: game.mp ? p.colors.ui : p.weapon.color });
@@ -97,10 +131,39 @@ const UI = {
     drawBar(ctx, 28, 46, 314, 18, p.hp / p.maxHp, this.trailP, p.poison > 0 ? '#6fae3a' : '#d9463a', '#f3d6a0');
     const lowSt = p.st < p.weapon.dodgeCost;
     const stColor = lowSt ? (Math.floor(game.realTime * 6) % 2 ? '#8a7a30' : '#c9a83a') : '#e8c547';
-    drawBar(ctx, 28, 74, 314, 10, p.st / p.maxSt, 0, stColor, '#000');
-    drawText(ctx, 'Ausdauer', 28, 92, { size: 11, color: '#bfb39a' });
+    drawBar(ctx, 28, 73, 240, 9, p.st / p.maxSt, 0, stColor, '#000');
+    drawText(ctx, 'Ausdauer', 276, 78, { size: 12, color: '#bfb39a' });
+    // Waffenleiste (im Dämonenmodus: Restzeit)
+    const G = p.weapon.gauge;
+    const full = burstReady(p);
+    const gk = p.mode > 0 ? p.mode / MODE_TIME : p.gauge / GAUGE_MAX;
+    const gCol = p.mode > 0 ? '#ff5a7a' : full && Math.floor(game.realTime * 5) % 2 ? '#ffffff' : p.weapon.color;
+    drawBar(ctx, 28, 91, 240, 9, gk, 0, gCol, '#000');
+    drawText(ctx, full ? 'L+R!' : G.name, 276, 96, { size: 12, weight: full ? 'bold' : 'normal', color: full ? '#ffe9a8' : '#bfb39a' });
+    // Heiltränke: volle und leere Fläschchen
+    for (let i = 0; i < POTION_COUNT; i++) drawPotion(ctx, 54 + i * 22, 121, 0.95, i < p.potions);
+    drawText(ctx, 'Q', 30, 123, { size: 13, weight: 'bold', color: p.potions > 0 ? '#e8dcd0' : '#8a7c6a' });
+    // Schärfe: vier Stufen, Marke zeigt den Stand
+    if (!p.weapon.ranged) {
+      const S = sharpLevel(p.sharp);
+      const blunt = S.dmg < 1 && Math.floor(game.realTime * 4) % 2;
+      drawText(ctx, 'F', 138, 123, { size: 13, weight: 'bold', color: blunt ? '#ffffff' : '#e8dcd0' });
+      const sx = 152, sw = 116;
+      let hi = 100;
+      for (const L of SHARP_LEVELS) {
+        const lo = Math.max(0, L.min);
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(sx + (sw * lo) / 100, 117, (sw * (hi - lo)) / 100, 10);
+        ctx.fillStyle = L.color;
+        ctx.fillRect(sx + (sw * lo) / 100, 118, (sw * Math.max(0, Math.min(hi, p.sharp) - lo)) / 100, 8);
+        hi = lo;
+      }
+      drawText(ctx, S.name, 276, 123, { size: 12, color: S.color });
+    }
 
     if (game.mp) this.drawTeam(ctx, game);
+
+    if (Settings.comboHints && p.alive && game.state === 'fight') this.drawComboHelp(ctx, p);
 
     // Monster-Leiste unten
     const T = m.type;
@@ -119,7 +182,9 @@ const UI = {
     this.drawBreaks(ctx, m, bx + bw, by + 30);
 
     // Steuerungshinweise + Zeit oben rechts
-    const hints = p.weapon.hint.concat([`In der Rolle Angriff: ${p.weapon.rollName}`]);
+    const hints = ['L: LMT / J   ·   R: RMT / K   ·   L+R: beide', ...p.weapon.hint,
+      'Leertaste / Shift: Ausweichrolle, dabei angreifen: ' + p.weapon.moves.roll.name,
+      p.weapon.ranged ? 'Q: Heiltrank' : 'Q: Heiltrank   ·   F: Waffe wetzen'];
     // dunkle Unterlage, damit die Hinweise auch auf hellem Boden (Schnee) lesbar sind
     ctx.font = `14px ${FONT}`;
     const hw = Math.max(...hints.map((l) => ctx.measureText(l).width)) + 28;
@@ -146,6 +211,28 @@ const UI = {
     }
   },
 
+  // Unten links: aktueller Zug und was man daraus machen kann
+  drawComboHelp(ctx, p) {
+    const opts = comboOptions(p);
+    const cur = p.move && p.weapon.moves[p.move];
+    const h = opts.length * 24 + (cur ? 26 : 0) + 10;
+    if (h <= 10) return;
+    let y = H - 14 - h;
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    roundRectPath(ctx, 14, y, 262, h, 8);
+    ctx.fill();
+    y += 17;
+    if (cur) {
+      drawText(ctx, cur.name, 26, y, { size: 15, weight: 'bold', color: p.weapon.color });
+      y += 26;
+    }
+    for (const [tok, name] of opts) {
+      drawKeys(ctx, tok, 26, y, 12);
+      drawText(ctx, name, 80, y, { size: 14, color: tok === 'B' && burstReady(p) ? '#ffe27a' : '#e8dcd0' });
+      y += 24;
+    }
+  },
+
   // Bruchteile rechtsbündig: was zerbrechen kann – zerbrochen = grün mit Haken (ohne Fortschritt)
   drawBreaks(ctx, m, right, y) {
     const breaks = m.type.breaks || [];
@@ -166,7 +253,7 @@ const UI = {
   // Mitspieler-Liste und gemeinsame Ohnmachten (Mehrspieler)
   drawTeam(ctx, game) {
     const others = game.players.filter((q) => q !== game.player);
-    let y = 112;
+    let y = 148;
     for (const q of others) {
       ctx.fillStyle = 'rgba(0,0,0,0.4)';
       roundRectPath(ctx, 14, y, 250, 30, 6);
@@ -291,13 +378,15 @@ const UI = {
     drawText(ctx, `Ausweichen: ${w.dodgeCost} Ausdauer`, sx, sy + 22, { size: 13, color: '#9c8b74' });
 
     const ix = px + 540;
-    drawText(ctx, 'Aktionen', ix, py + 26, { size: 13, color: '#a08c70' });
-    w.info.forEach((line, i) => drawText(ctx, '• ' + line, ix, py + 54 + i * 27, { size: 15, color: '#e8dccb' }));
-    drawText(ctx, `• In der Rolle Angriff: ${w.rollName}`, ix, py + 54 + w.info.length * 27, { size: 15, color: '#8fd8ef' });
+    drawText(ctx, 'Kombos  (Balken unter der Taste = halten)', ix, py + 26, { size: 13, color: '#a08c70' });
+    let cy = drawComboList(ctx, w, ix, py + 56, 29, 156);
+    drawKeys(ctx, 'B', ix, cy);
+    drawText(ctx, `Leiste „${w.gauge.name}“ voll: ${w.moves[w.burst].name}`, ix + 156, cy, { size: 15, weight: 'bold', color: w.color });
+    drawText(ctx, w.gauge.how + `  ·  Angriff in der Rolle: ${w.moves.roll.name}`, ix, cy + 29, { size: 13, color: '#8fd8ef' });
 
     const by = py + ph + 30;
     drawText(ctx, `Klicken oder 1–${n} drücken  ·  A / D + Enter  ·  Esc: zurück`, W / 2, by, { size: 17, align: 'center', color: '#f3d6a0' });
-    drawText(ctx, 'WASD bewegen  ·  Maus zielen  ·  Linke/rechte Maustaste (oder J/K)  ·  Leertaste/Shift ausweichen  ·  E Arena-Objekt  ·  Esc Pause',
+    drawText(ctx, 'WASD bewegen  ·  Maus zielen  ·  Linke/rechte Maustaste (oder J/K)  ·  Leertaste/Shift ausweichen  ·  E Arena-Objekt  ·  Q Heiltrank  ·  F Wetzen  ·  Esc Pause',
       W / 2, by + 28, { size: 13, align: 'center', color: '#9c8b74' });
     drawText(ctx, 'Tipp: Erst im letzten Moment ausweichen = PERFEKT (Ausdauer + Schadensbonus)  ·  Angriff während der Rolle = Rollangriff',
       W / 2, by + 52, { size: 13, align: 'center', color: '#8fd8ef' });
@@ -432,10 +521,10 @@ const UI = {
     drawText(ctx, `Schritt 2 von 3: Wähle deinen Gegner  (Waffe: ${wName})`, W / 2, 124, { size: 20, align: 'center', color: '#d8c8b0' });
 
     // Liste links (scrollt, sobald mehr Monster da sind, als hineinpassen)
-    const lx = 56, ly = 152, lw = 380, ih = 74, gap = 8, visible = 5;
+    const lx = 56, ly = 152, lw = 380, ih = 74, gap = 8, visible = MONSTER_ROWS;
     const n = MONSTER_ORDER.length;
     const sel = this.monsterIndex;
-    const first = clamp(sel - Math.floor(visible / 2), 0, Math.max(0, n - visible));
+    const first = clamp(this.monsterScroll, 0, Math.max(0, n - visible));
     this.cards = [];
     for (let i = first; i < Math.min(n, first + visible); i++) {
       const T = MONSTER_TYPES[MONSTER_ORDER[i]];
@@ -452,6 +541,15 @@ const UI = {
     }
     if (first > 0) drawText(ctx, '▲', lx + lw / 2, ly - 8, { size: 14, align: 'center', color: '#a08c70' });
     if (first + visible < n) drawText(ctx, '▼', lx + lw / 2, ly + visible * (ih + gap) + 6, { size: 14, align: 'center', color: '#a08c70' });
+
+    if (n > visible) {
+      // Scrollleiste
+      const th = visible * (ih + gap) - gap;
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(lx + lw + 9, ly, 5, th);
+      ctx.fillStyle = '#a08c70';
+      ctx.fillRect(lx + lw + 9, ly + (th * first) / n, 5, (th * visible) / n);
+    }
 
     // Details rechts
     const T = MONSTER_TYPES[MONSTER_ORDER[sel]];
@@ -482,7 +580,7 @@ const UI = {
     }
     if (T.phasesText) drawText(ctx, T.phasesText, px + 24, sy, { size: 14, color: '#ff8ac8' });
 
-    drawText(ctx, `Klicken oder 1–${Math.min(9, n)} drücken  ·  W / S + Enter  ·  Esc: zurück`, W / 2, ly + ph + 40, { size: 17, align: 'center', color: '#f3d6a0' });
+    drawText(ctx, `Klicken oder 1–${Math.min(9, n)} drücken  ·  W / S + Enter  ·  Mausrad: scrollen  ·  Esc: zurück`, W / 2, ly + ph + 40, { size: 17, align: 'center', color: '#f3d6a0' });
     drawText(ctx, 'Tipp: Treffer auf Schwachstellen machen mehr Schaden – geh dem Monster in den Rücken, aber pass auf Gegenangriffe auf!',
       W / 2, ly + ph + 68, { size: 13, align: 'center', color: '#9c8b74' });
   },
@@ -574,11 +672,25 @@ const UI = {
       drawText(ctx, 'Der Kampf läuft weiter!', W / 2, H / 2 - 20, { size: 20, align: 'center', color: '#ff9a7a' });
       const leave = Net.isHost ? 'M: Kampf abbrechen (alle zurück in die Lobby)' : 'M: Lobby verlassen';
       drawText(ctx, `Esc: Zurück zum Kampf   ·   O: Optionen   ·   ${leave}`, W / 2, H / 2 + 25, { size: 19, align: 'center', color: '#e0d4c0' });
+      this.drawPauseCombos(ctx, game.player, H / 2 + 60);
       return;
     }
-    drawText(ctx, 'PAUSE', W / 2, H / 2 - 50, { size: 56, weight: 'bold', align: 'center', color: '#f3d6a0' });
-    drawText(ctx, 'Esc: Weiter   ·   R: Neustart   ·   O: Optionen   ·   M: Hauptmenü', W / 2, H / 2 + 10, { size: 20, align: 'center', color: '#e0d4c0' });
-    drawText(ctx, `N: Musik ${Sound.musicOn ? 'an' : 'aus'}   ·   B: Soundeffekte ${Sound.sfxOn ? 'an' : 'aus'}`, W / 2, H / 2 + 45, { size: 17, align: 'center', color: '#bfae92' });
+    drawText(ctx, 'PAUSE', W / 2, 150, { size: 56, weight: 'bold', align: 'center', color: '#f3d6a0' });
+    drawText(ctx, 'Esc: Weiter   ·   R: Neustart   ·   O: Optionen   ·   M: Hauptmenü', W / 2, 210, { size: 20, align: 'center', color: '#e0d4c0' });
+    drawText(ctx, `N: Musik ${Sound.musicOn ? 'an' : 'aus'}   ·   B: Soundeffekte ${Sound.sfxOn ? 'an' : 'aus'}`, W / 2, 242, { size: 17, align: 'center', color: '#bfae92' });
+    this.drawPauseCombos(ctx, game.player, 290);
+  },
+
+  drawPauseCombos(ctx, p, y) {
+    const w = p.weapon;
+    const x = W / 2 - 260;
+    ctx.fillStyle = 'rgba(36,26,20,0.92)';
+    roundRectPath(ctx, x - 24, y, 568, 228, 10);
+    ctx.fill();
+    drawText(ctx, `Kombos: ${w.name}`, x, y + 24, { size: 17, weight: 'bold', color: w.color });
+    const cy = drawComboList(ctx, w, x, y + 58, 28, 170);
+    drawKeys(ctx, 'B', x, cy);
+    drawText(ctx, `${w.moves[w.burst].name} (Leiste „${w.gauge.name}“ voll)`, x + 170, cy, { size: 15, weight: 'bold', color: w.color });
   },
 
   drawEnd(ctx, game) {
@@ -689,7 +801,7 @@ const UI = {
       { label: 'Optionen', sub: 'Lautstärke, Name, Bildschirm' },
     ], this.titleIndex, 200);
     drawText(ctx, 'W / S + Enter oder klicken', W / 2, 470, { size: 16, align: 'center', color: '#f3d6a0' });
-    drawText(ctx, 'WASD bewegen  ·  Maus zielen  ·  Linke/rechte Maustaste (oder J/K)  ·  Leertaste/Shift ausweichen  ·  Esc Pause',
+    drawText(ctx, 'WASD bewegen  ·  Maus zielen  ·  Linke/rechte Maustaste (oder J/K)  ·  Leertaste/Shift ausweichen  ·  Q Heiltrank  ·  Esc Pause',
       W / 2, 640, { size: 13, align: 'center', color: '#9c8b74' });
     drawText(ctx, `Spielername: ${Settings.name}`, W / 2, 668, { size: 13, align: 'center', color: '#7c6b54' });
   },
@@ -852,7 +964,7 @@ const UI = {
   drawOptions(ctx, game) {
     ctx.fillStyle = 'rgba(0,0,0,0.7)';
     ctx.fillRect(0, 0, W, H);
-    const pw = 700, ph = 560;
+    const pw = 700, ph = 620;
     const px = (W - pw) / 2, py = (H - ph) / 2;
     ctx.fillStyle = 'rgba(36,26,20,0.97)';
     roundRectPath(ctx, px, py, pw, ph, 14);

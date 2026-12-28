@@ -176,6 +176,21 @@ const Sound = {
       case 'tell': // Knurren beim Ankündigen eines Angriffs
         this.tone(118, t, 0.28, { type: 'sawtooth', vol: 0.1, freqEnd: 88, attack: 0.03, filter: 'lowpass', filterFreq: 420 });
         break;
+      case 'whet': // Klinge über den Wetzstein
+        this.noise(t, 0.32, { filter: 'bandpass', freq: 2600, freqEnd: 5200, q: 4, vol: 0.3, attack: 0.05 });
+        this.tone(2100, t + 0.05, 0.25, { type: 'triangle', vol: 0.05, freqEnd: 2900 });
+        break;
+      case 'clank': // Waffe prallt ab
+        [1250, 1870, 2630].forEach((f) => this.tone(f, t, 0.22, { type: 'square', vol: 0.05, freqEnd: f * 0.92 }));
+        this.noise(t, 0.06, { filter: 'highpass', freq: 3000, vol: 0.3 });
+        break;
+      case 'burst': // Waffenleiste wird entladen
+        this.tone(160, t, 0.5, { type: 'sawtooth', vol: 0.14, freqEnd: 640, attack: 0.05, filter: 'lowpass', filterFreq: 1800 });
+        [660, 880, 1320].forEach((f, i) => this.tone(f, t + 0.08 + i * 0.05, 0.3, { type: 'triangle', vol: 0.1 }));
+        break;
+      case 'drink': // drei Schlucke
+        for (let i = 0; i < 3; i++) this.tone(260 + i * 50, t + 0.1 + i * 0.3, 0.12, { vol: 0.2, freqEnd: 480 + i * 60, attack: 0.02 });
+        break;
       case 'dash':
         this.noise(t, 0.3, { filter: 'bandpass', freq: 300, freqEnd: 900, q: 1, vol: 0.25 });
         break;

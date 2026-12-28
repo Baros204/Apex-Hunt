@@ -41,25 +41,36 @@ Werden im Browser gespeichert.
 |---|---|
 | Bewegen | WASD / Pfeiltasten |
 | Zielen | Maus (ohne Maus: automatisch aufs Monster) |
-| Angriff | Linke Maustaste / J |
-| Spezial | Rechte Maustaste / K |
+| Angriff (**L**) | Linke Maustaste / J |
+| Spezial (**R**) | Rechte Maustaste / K |
+| Beide zusammen (**L+R**) | eine Taste drücken, während die andere gehalten wird |
 | Ausweichrolle | Leertaste / Shift |
 | Mitspieler aufhelfen (Mehrspieler) | E halten |
 | Arena-Objekt benutzen | E |
+| Heiltrank trinken | Q |
+| Waffe wetzen | F |
 | Pause (Mehrspieler: Menü) | Esc |
 | Optionen (in der Pause) | O |
 | Musik / Soundeffekte an/aus | N / B |
 
 ## Inhalt
 
-- **7 Waffen**, jede mit eigenen Zusatzaktionen:
-  - *Großschwert*: Aufladen in 3 Stufen · nach starkem Hieb Wirbelhieb · Klingenblock (ohne Konter)
-  - *Doppelklingen*: schnelle Kombo · Klingenwirbel · danach Kreuzschnitt
-  - *Schild & Speer*: Stöße, Block und Konter · nach dem 3. Stoß Sturmangriff
-  - *Kampfhammer*: Kombo · Aufladen (Stampfer/Wirbel) · beim Laden Sprungschlag
-  - *Bogen*: Spannen in 3 Stufen, kritische Distanz · Rücksprung-Schuss · voll gespannt Pfeilhagel
-  - *Runenstab* (neu, Fernkampf): Funken · gehaltener Strahl · Runen als Fallen – ein Funke auf die Rune zündet sie stärker
-  - *Kettenklinge* (neu): weite Peitschenhiebe, die Spitze trifft am härtesten · Kettenhaken zieht dich mit einem Sprunghieb ans Monster
+- **7 Waffen** mit verzweigten Kombos aus L, R und L+R (vollständige Liste in der Waffenwahl und in der Pause):
+  - *Großschwert*: Ladehiebe, die in der Kette stärker werden · Schulterstoß durch Angriffe hindurch · Wirbelhieb · Klingenblock
+  - *Doppelklingen*: Klingenhagel · Vorstoß, Wirbel, Kreuzschnitt · Dämonenmodus mit Klingentanz
+  - *Schild & Speer*: Stöße, Block und Konter · Speerfeger · Schildstoß · Sturmangriff
+  - *Kampfhammer*: Golfschwung · Aufladen (Stampfer/Wirbel) · Sprungschlag · betäubt am Kopf
+  - *Bogen*: Spannen in 3 Stufen, kritische Distanz · Kraftsalve · Seitschritt mit gehaltener Spannung · Pfeilhagel
+  - *Runenstab*: Funken (jeder dritte dreifach) · Strahl · Runen legen, werfen und zünden
+  - *Kettenklinge*: Peitschenhiebe, die Spitze trifft am härtesten · Kettenschlag · Haken · Rückzugsschnitt
+- **Waffenleiste:** Füllt sich beim Kämpfen. Ist sie voll, löst L+R den großen Angriff der Waffe aus
+  (Wahrer Ladehieb, Dämonenmodus, Vergeltung, Bergbrecher, Drachenpfeil, Runensturm, Sichelsturm).
+  Diese Finisher und der Schulterstoß haben Superpanzerung: Treffer unterbrechen sie nicht und machen 30 % weniger Schaden.
+- **Schärfe:** Nahkampfwaffen werden mit jedem Treffer stumpfer, an Panzerung schneller. Stumpfe Waffen machen
+  weniger Schaden und prallen an harten Stellen ab. Mit F wetzen (drei Züge, jeder zählt sofort). Fernwaffen brauchen das nicht.
+- **Zu Boden werfen:** Stumpfe Treffer am Kopf betäuben das Monster, viel Schaden an den Seiten (Beinen) bringt es zu Fall.
+  Es liegt dann 3 bis 4 Sekunden; jedes weitere Mal ist schwerer.
+- **Kombo-Hilfe:** Unten links stehen der aktuelle Zug und die möglichen nächsten (in den Optionen abschaltbar)
 - **8 Monster** in steigender Schwierigkeit (Skala bis 6 Sterne, Platz für mehr):
   Grubbel und Kullo (leicht), Kragmor und Dorna (mittel), Vexra und Umbra (schwer),
   Skarn (sehr schwer), Zorgath (extrem, Endgegner)
@@ -80,6 +91,8 @@ Werden im Browser gespeichert.
 - Wutmodus ab 50 % Leben, Taumeln durch angesammelten Schaden
 - **Perfektes Ausweichen:** Wer erst im letzten Moment rollt, bekommt Zeitlupe (Einzelspieler),
   30 Ausdauer zurück und +30 % Schaden auf den nächsten Treffer. Ein Funkeln am Monster zeigt den Moment an.
+- **Heiltränke:** 3 pro Kampf und Jäger, je +50 Leben. Trinken dauert gut eine Sekunde und bremst;
+  ein Treffer oder eine Ausweichrolle bricht ab, der Trank bleibt dann erhalten. Kein Nachschub, auch nicht nach einer Ohnmacht.
 - **Rollangriffe:** Angriff während der Ausweichrolle – Schulterstoß, Rollschnitt, Schildstoß, Aufwärtshieb, Rollschuss, Funkenfächer, Kettenwirbel
 - **Erschöpfung:** Nach vielen Angriffen oder langem Hinterherrennen schnauft das Monster ein paar Sekunden
   und gerät leichter ins Taumeln
@@ -104,7 +117,7 @@ src/
   input.js       Tastatur/Maus → Aktionen; LocalControls / RemoteControls (Steuerung einer Figur)
   audio.js       Soundeffekte + Musik
   effects.js     Hitstop, Bildschirmwackeln, Schadenszahlen, Partikel
-  weapons.js     alle Waffen (Werte, Eingabelogik, Zeichnung)
+  weapons.js     Kombo-System und alle Waffen (Zugbäume, Werte, Zeichnung)
   player.js      Spielfigur
   monsters/
     attacks.js   allgemeine Angriffsarten (Kegel, Ansturm, Sprung, Geschosse, Rollen, Dornenspur,

@@ -9,6 +9,8 @@ const Input = {
   sources: {},
   pressCount: {},   // zählt jedes Drücken – Steuerungsobjekte merken sich, was sie schon verarbeitet haben
   mouse: { x: W / 2, y: H / 2, wx: 0, wy: 0 },
+  mouseMoved: false, // Maus wurde seit dem letzten Bild wirklich bewegt (nur dann wählt Hover in Menüs aus)
+  wheel: 0,          // Mausrad seit dem letzten Bild in Pixeln (> 0 = nach unten)
   aimMode: 'mouse', // 'mouse' = Maus zielt, 'keys' = automatisch aufs Monster
   textHandler: null, // aktives Textfeld (Name, Lobbycode): bekommt Zeichen statt Aktionen
   blocked: false,
@@ -29,6 +31,8 @@ const Input = {
     KeyB: 'sfx',
     KeyO: 'options',
     KeyE: 'interact',
+    KeyQ: 'heal',
+    KeyF: 'whet',
     KeyC: 'copy',
     KeyT: 'arena',
     Digit1: 'n1', Digit2: 'n2', Digit3: 'n3', Digit4: 'n4', Digit5: 'n5', Digit6: 'n6', Digit7: 'n7', Digit8: 'n8', Digit9: 'n9',
@@ -69,8 +73,11 @@ const Input = {
 
     const updateMouse = (e) => {
       const rect = canvas.getBoundingClientRect();
-      this.mouse.x = ((e.clientX - rect.left) * W) / rect.width;
-      this.mouse.y = ((e.clientY - rect.top) * H) / rect.height;
+      const x = ((e.clientX - rect.left) * W) / rect.width;
+      const y = ((e.clientY - rect.top) * H) / rect.height;
+      if (x !== this.mouse.x || y !== this.mouse.y) this.mouseMoved = true;
+      this.mouse.x = x;
+      this.mouse.y = y;
     };
     canvas.addEventListener('mousemove', (e) => {
       updateMouse(e);
@@ -96,6 +103,12 @@ const Input = {
         this._release('special', 'm2');
       }
     });
+    canvas.addEventListener('wheel', (e) => {
+      if (e.ctrlKey) return;   // Browser-Zoom nicht stören
+      e.preventDefault();
+      // je nach Browser in Pixeln, Zeilen oder Seiten angegeben
+      this.wheel += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('blur', () => this.clearAll());
   },
@@ -128,6 +141,8 @@ const Input = {
   endFrame() {
     this.pressed = {};
     this.released = {};
+    this.mouseMoved = false;
+    this.wheel = 0;
   },
 
   clearAll() {
@@ -140,7 +155,7 @@ const Input = {
 };
 
 // Aktionen, die eine Spielfigur abfragt
-const PLAYER_ACTIONS = ['attack', 'special', 'dodge', 'interact'];
+const PLAYER_ACTIONS = ['attack', 'special', 'dodge', 'interact', 'heal', 'whet'];
 
 // Steuerung einer Spielfigur. Die Figur fragt nur dieses Objekt ab – nie direkt Input.
 // Tastendrücke werden gezählt und erst mit endFrame() als verarbeitet markiert. So geht kein

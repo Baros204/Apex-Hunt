@@ -9,6 +9,7 @@ const Settings = {
   sfx: 0.8,         // Soundeffekte 0..1
   shake: 1,         // Bildschirmwackeln 0..1
   numbers: true,    // Schadenszahlen anzeigen
+  comboHints: true, // mögliche Kombo-Züge im Kampf anzeigen
   name: '',         // Spielername für den Mehrspielermodus
 
   load() {
@@ -18,6 +19,7 @@ const Settings = {
         const s = JSON.parse(raw);
         for (const k of ['master', 'music', 'sfx', 'shake']) if (typeof s[k] === 'number') this[k] = clamp(s[k], 0, 1);
         if (typeof s.numbers === 'boolean') this.numbers = s.numbers;
+        if (typeof s.comboHints === 'boolean') this.comboHints = s.comboHints;
         if (typeof s.name === 'string') this.name = cleanName(s.name);
       }
     } catch (e) { /* z. B. privater Modus: dann eben ohne Speichern */ }
@@ -28,7 +30,7 @@ const Settings = {
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify({
         master: this.master, music: this.music, sfx: this.sfx,
-        shake: this.shake, numbers: this.numbers, name: this.name,
+        shake: this.shake, numbers: this.numbers, comboHints: this.comboHints, name: this.name,
       }));
     } catch (e) { /* ignorieren */ }
   },

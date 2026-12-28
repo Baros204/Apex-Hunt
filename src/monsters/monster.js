@@ -37,6 +37,8 @@ const DIFF_MAX = DIFFICULTIES.length - 1;
 const diffInfo = (T) => DIFFICULTIES[clamp(T.difficulty || 1, 1, DIFF_MAX)];
 
 // Mehrspieler-Skalierung nach Spielerzahl (1–4): mehr Leben, mehr Schaden, kürzere Pausen
+// Ausgleich dafür, dass Kombos, Finisher und liegende Monster mehr Schaden zulassen
+const MONSTER_HP = 1.1;
 const MP_HP_MULT = [1, 1.7, 2.3, 2.9];
 function mpScaling(n) {
   n = clamp(n || 1, 1, 4);
@@ -62,7 +64,7 @@ class Monster {
     this.x = x;
     this.y = y;
     this.r = T.r;
-    this.maxHp = Math.round(T.hp * sc.hp);
+    this.maxHp = Math.round(T.hp * MONSTER_HP * sc.hp);
     this.hp = this.maxHp;
     this.facing = Math.PI / 2;
     this.state = 'intro';
@@ -74,6 +76,11 @@ class Monster {
     this.nextAtk = 1.0;
     this.staggerAcc = 0;
     this.staggerThreshold = (T.stagger || 260) * sc.stagger;
+    this.down = null;        // liegt am Boden: 'ko' (betäubt) | 'trip' (gestürzt)
+    this.koAcc = 0;          // Betäubung durch stumpfe Kopftreffer
+    this.koMax = (T.stagger || 260) * 0.95 * sc.stagger;
+    this.legAcc = 0;         // Schaden an den Beinen (Seiten des Körpers)
+    this.legMax = (T.stagger || 260) * 1.5 * sc.stagger;
     this.freeze = 0;
     this.target = null;      // aktuelles Ziel (Mehrspieler: wechselt je nach Wut auf einzelne Jäger)
     this.aggro = {};
@@ -111,6 +118,7 @@ class Monster {
   }
 
   setState(s) {
+    if (s !== 'stagger') this.down = null;
     this.state = s;
     this.t = 0;
   }
@@ -659,6 +667,8 @@ class Monster {
       this.stagger(1.5, '');
       return { dmg, part, weak, tough, broke };
     }
+    if (this.down) return { dmg, part, weak, tough };       // liegt schon: nichts weiter ansammeln
+    if (this.checkTopple(part, dmg, info)) return { dmg, part, weak, tough };
     this.staggerAcc += (info.stagger != null ? info.stagger : dmg * (info.staggerMult || 1)) * (this.state === 'tired' ? 1.6 : 1);
     if (this.staggerAcc >= this.staggerThreshold) {
       this.staggerAcc = 0;
@@ -668,8 +678,43 @@ class Monster {
     return { dmg, part, weak, tough };
   }
 
+  // Stumpfe Treffer am Kopf betäuben, viel Schaden an den Beinen bringt zu Fall
+  checkTopple(part, dmg, info) {
+    const parts = this.type.parts;
+    if (part === parts[0]) {
+      if (!info.blunt) return false;
+      this.koAcc += info.blunt;
+      if (this.koAcc < this.koMax) return false;
+      this.koAcc = 0;
+      this.koMax *= 1.5;                       // jedes Mal schwerer
+      this.topple('ko', 4, 'ist betäubt!');
+      return true;
+    }
+    if (!parts.includes(part)) return false;   // Schwanzspitze, Umgebung …
+    const rel = Math.abs(angleDiff(this.facing, Math.atan2(info.y - this.y, info.x - this.x))) / DEG;
+    if (rel > 125) return false;
+    this.legAcc += dmg;
+    if (this.legAcc < this.legMax) return false;
+    this.legAcc = 0;
+    this.legMax *= 1.4;
+    this.topple('trip', 3.4, 'stürzt zu Boden!');
+    return true;
+  }
+
+  topple(kind, dur, text) {
+    this.staggerAcc = 0;
+    this.stagger(dur, '');
+    this.down = kind;
+    FX.banner(`${this.name} ${text}`, '#ffe27a', 1.6, 'Jetzt draufhauen!');
+    FX.ring(this.x, this.y, this.r * 1.6, this.type.dust || '#c9a97a', 40);
+    FX.burst(this.x, this.y + this.r * 0.4, this.type.dust || '#c9a97a', 24, 260, 5, 0.7);
+    FX.shake(0.6);
+    Sound.play('boom', 0.6);
+  }
+
   interrupt(dur) {
     if (!this.alive) return;
+    if (this.down) dur = Math.max(dur, this.stateDur - this.t);   // liegt schon: nie früher aufstehen
     this.atk = null;
     this.airborne = false;
     this.hidden = false;
@@ -866,6 +911,13 @@ class Monster {
     const size = this.r * (this.type.spriteSize || 7.5) * s + 40;
     drawShaded(ctx, this.x + jx, this.y - air - P.lift * 20 + jy, size, this.r * 1.3, (c) => {
       c.scale(s, s);
+      if (this.down) {
+        // auf der Seite: flachgedrückt und zappelnd
+        const a = this.facing;
+        c.rotate(a + Math.sin(this.t * 13) * 0.07);
+        c.scale(1.04, 0.72);
+        c.rotate(-a);
+      }
       this.type.draw(c, this);
     }, { w: 2.5, slot: 'm' });
     ctx.restore();

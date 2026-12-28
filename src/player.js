@@ -1,6 +1,6 @@
 'use strict';
 // Spielfigur: Bewegung, Ausweichrolle, Ausdauer, Angriffssystem, Pfeile, Treffer einstecken.
-// Zustände: move | charge | block | attack | dodge | hitstun | dead
+// Zustände: move | charge | block | attack | dodge | drink | whet | hitstun | dead
 // Eingaben kommen ausschließlich über this.ctrl (siehe LocalControls in input.js).
 
 const PLAYER_SPEED = 215;
@@ -16,6 +16,38 @@ const REVIVE_TIME = 2;        // so lange muss ein Mitspieler E halten
 const REVIVE_RANGE = 70;
 const POISON_DPS = 5;         // Gift: Schaden pro Sekunde (bringt einen nie ganz zu Boden)
 const POISON_MAX = 8;
+const POTION_COUNT = 3;       // Heiltränke pro Kampf und Jäger (werden nicht aufgefüllt)
+const POTION_HEAL = 50;       // Lebenspunkte je Trank
+const POTION_TIME = 1.1;      // Trinkdauer – wer vorher getroffen wird oder rollt, behält den Trank
+
+const WHET_STROKE = 0.55;      // Wetzen: Dauer eines Zugs über den Wetzstein
+const WHET_STROKES = 3;       // … und Anzahl; jeder Zug zählt sofort, auch wenn man danach abbricht
+const WHET_GAIN = 36;
+const ARMOR_DAMAGE = 0.7;     // Schadensanteil bei Angriffen mit Superpanzerung
+
+// Fläschchen, Mitte bei (x, y); auch fürs HUD
+function drawPotion(ctx, x, y, s, full) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.fillStyle = full ? '#e0453a' : 'rgba(255,255,255,0.08)';
+  ctx.strokeStyle = full ? '#ffe0d0' : 'rgba(255,255,255,0.3)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 3, 6.5, -1.1, Math.PI + 1.1);
+  ctx.lineTo(-3, -7);
+  ctx.lineTo(3, -7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  if (full) {
+    ctx.fillStyle = '#b98a52';
+    ctx.fillRect(-3, -10, 6, 3.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    fillCircle(ctx, -2.2, 1.5, 1.6);
+  }
+  ctx.restore();
+}
 
 // Farben je Spielerplatz (Umhang, Umhang-Rand, Helmbusch) – im Mehrspieler erkennbar
 const PLAYER_COLORS = [
@@ -66,14 +98,23 @@ class Player {
     this.rollAtk = false;          // Angriff während der Rolle gedrückt → Rollangriff
     this.perfectDone = false;
     this.empower = 0;              // Schadensbonus nach perfektem Ausweichen
-    this.chargeHead = 0;           // Großschwert: Vorsprung beim Aufladen nach Schulterstoß
     this.poison = 0;               // verbleibende Giftdauer in Sekunden
     this.poisonTick = 0;
+    this.potions = POTION_COUNT;
+    this.healBuf = 0;              // Eingabepuffer für den Heiltrank
 
     this.atk = null;
     this.combo = 0;
     this.comboTimer = 0;
-    this.queued = null;
+    this.queued = null;            // vorgemerkte Eingabe: 'L' | 'R' | 'B'
+    this.move = null;              // letzter Zug (Schlüssel aus weapon.moves), solange die Kombo weitergehen kann
+    this.moveFrom = null;          // Verzweigung, aus der er kam
+    this.moveCost = 0;
+    this.gauge = 0;                // Waffenleiste 0–100
+    this.mode = 0;                 // Restzeit des Dämonenmodus (Doppelklingen)
+    this.sharp = 100;              // Schärfe 0–100 (nur Nahkampf)
+    this.whetN = 0;                // Züge beim Wetzen
+    this.whetBuf = 0;
     this.charge = 0;
     this.chargeLevel = 0;
     this.blockT = 0;
@@ -139,8 +180,10 @@ class Player {
     this.hurtFlash -= dt;
     this.blockFlash -= dt;
     this.dodgeBuf -= dt;
+    this.healBuf -= dt;
+    this.whetBuf -= dt;
     this.empower = Math.max(0, this.empower - dt);
-    this.chargeHead = Math.max(0, this.chargeHead - dt);
+    if (this.mode > 0) this.mode = Math.max(0, this.mode - dt);
 
     this.updateProjectiles(dt, m);
     if (this.state === 'dead') this.poison = 0;
@@ -172,7 +215,9 @@ class Player {
     }
     this.inX = mx;
     this.inY = my;
-    if (c.wasPressed('dodge')) this.dodgeBuf = 0.18;
+    if (c.wasPressed('dodge')) this.dodgeBuf = 0.25;
+    if (c.wasPressed('heal')) this.healBuf = 0.3;
+    if (c.wasPressed('whet')) this.whetBuf = 0.3;
     this.updateRevive(dt);
     // E an einem Arena-Objekt (Stützbalken, Ventil, Ranke …) – Aufhelfen geht vor
     if (c.wasPressed('interact') && this.state === 'move' && !this.findDowned()) Arena.tryInteract(this);
@@ -184,12 +229,24 @@ class Player {
       this.st = Math.min(this.maxSt, this.st + STAMINA_REGEN * k * dt);
     }
 
-    if (this.state !== 'attack') {
+    if (this.state !== 'attack' && this.state !== 'charge') {
       this.comboTimer -= dt;
-      if (this.comboTimer <= 0) this.combo = 0;
+      if (this.comboTimer <= 0) { this.combo = 0; this.move = null; }
     }
 
+    if (this.healBuf > 0 && this.dodgeBuf <= 0 && !this.reviving && (this.state === 'move' || this.state === 'block')) this.startDrink();
+    if (this.whetBuf > 0 && this.dodgeBuf <= 0 && !this.reviving && (this.state === 'move' || this.state === 'block')) this.startWhet();
+
     switch (this.state) {
+      case 'drink':
+        this.facing = rotateTowards(this.facing, this.aimAngle(), 9 * dt);
+        if (this.dodgeBuf > 0) { this.tryDodge(); break; }
+        if (this.t >= POTION_TIME) this.finishDrink();
+        break;
+      case 'whet':
+        if (this.dodgeBuf > 0) { this.tryDodge(); break; }
+        this.updateWhet();
+        break;
       case 'move':
         this.facing = rotateTowards(this.facing, this.aimAngle(), 18 * dt);
         if (this.dodgeBuf > 0) { this.tryDodge(); break; }
@@ -224,7 +281,7 @@ class Player {
     }
 
     // Laufen (nur in Zuständen, die Bewegung erlauben)
-    let mult = { move: 1, charge: this.weapon.chargeMove || 0.3, block: 0.4 }[this.state] || 0;
+    let mult = { move: 1, charge: this.weapon.chargeMove || 0.3, block: 0.4, drink: 0.35 }[this.state] || 0;
     if (this.reviving) mult = 0;
     const sp = PLAYER_SPEED * mult * Arena.speedMult(this.x, this.y);
     const blend = 1 - Math.exp(-20 * Arena.friction(this.x, this.y) * dt);   // Eis: kaum bremsen
@@ -248,6 +305,89 @@ class Player {
     this.clampArena();
     Arena.collide(this);
     this.ctrl.endFrame();
+  }
+
+  // ---------------- Heiltrank ----------------
+  startDrink() {
+    this.healBuf = 0;
+    if (this.potions <= 0 || this.hp >= this.maxHp) {
+      if (this.msgCd <= 0) {
+        FX.number(this.x, this.y - 36, this.potions <= 0 ? 'Keine Heiltränke mehr!' : 'Leben ist schon voll!', '#ffb0a0', 16);
+        this.msgCd = 0.7;
+      }
+      return;
+    }
+    this.queued = null;
+    this.setState('drink');
+    Sound.play('drink');
+  }
+
+  // Erst nach dem Austrinken wird der Trank verbraucht
+  finishDrink() {
+    const heal = Math.ceil(Math.min(POTION_HEAL, this.maxHp - this.hp));
+    this.potions--;
+    this.hp = Math.min(this.maxHp, this.hp + POTION_HEAL);
+    this.setState('move');
+    FX.number(this.x, this.y - 36, '+' + heal, '#8fe08a', 26);
+    FX.ring(this.x, this.y, 34, '#9fffb0', 20);
+    Sound.play('chime');
+  }
+
+  // ---------------- Schärfe & Waffenleiste ----------------
+  startWhet() {
+    this.whetBuf = 0;
+    if (this.weapon.ranged || this.sharp >= 99) {
+      if (this.msgCd <= 0) {
+        FX.number(this.x, this.y - 36, this.weapon.ranged ? 'Muss nicht gewetzt werden' : 'Schon scharf!', '#cfd8e3', 16);
+        this.msgCd = 0.7;
+      }
+      return;
+    }
+    this.queued = null;
+    this.whetN = 0;
+    this.setState('whet');
+  }
+
+  updateWhet() {
+    if (this.t < (this.whetN + 1) * WHET_STROKE) return;
+    this.whetN++;
+    this.sharp = Math.min(100, this.sharp + WHET_GAIN);
+    const x = this.x + Math.cos(this.facing) * 22;
+    const y = this.y + Math.sin(this.facing) * 22;
+    FX.burst(x, y, '#ffe9a8', 12, 220, 2.5, 0.35);
+    FX.spark(x, y, '#ffe9a8', 16);
+    Sound.play('whet');
+    if (this.whetN >= WHET_STROKES || this.sharp >= 100) {
+      FX.number(this.x, this.y - 36, 'Geschärft!', sharpLevel(this.sharp).color, 18);
+      this.setState('move');
+    }
+  }
+
+  addGauge(n) {
+    if (this.mode > 0 || !n) return;
+    const was = this.gauge;
+    this.gauge = Math.min(GAUGE_MAX, this.gauge + n);
+    if (was < GAUGE_MAX && this.gauge >= GAUGE_MAX) {
+      FX.number(this.x, this.y - 48, `${this.weapon.gauge.name} voll! L+R`, this.weapon.color, 18);
+      Sound.play('chime', 2);
+    }
+  }
+
+  // Treffer nutzt die Klinge ab; ist sie zu stumpf für die Trefferzone, prallt der Angriff ab
+  wearWeapon(m, d, part) {
+    if (this.weapon.ranged) return;
+    const before = sharpLevel(this.sharp);
+    const mult = m.partMult(part);
+    this.sharp = Math.max(0, this.sharp - d.wear * (mult < 0.95 ? 1.6 : 1));
+    const now = sharpLevel(this.sharp);
+    if (now !== before && now.dmg < 1) FX.number(this.x, this.y - 48, `Waffe ${now.name.toLowerCase()} – F: wetzen`, now.color, 17);
+    if (d.noBounce || mult >= before.bounce || !m.alive || this.state !== 'attack') return;
+    this.move = null;
+    this.moveFrom = null;
+    this.queued = null;
+    this.startAttack(BOUNCE);
+    FX.number(this.x, this.y - 36, 'Abgeprallt!', '#d5dde5', 18);
+    Sound.play('clank');
   }
 
   // Gift zehrt langsam an den Lebenspunkten, lässt aber immer 1 übrig
@@ -364,9 +504,11 @@ class Player {
     if (!this.spendStamina(this.weapon.dodgeCost)) return false;
     this.dodgeDir = (this.inX || this.inY) ? Math.atan2(this.inY, this.inX) : this.facing;
     this.atk = null;
+    this.move = null;
     this.queued = null;
     this.charge = 0;
     this.chargeLevel = 0;
+    this.combo = 0;
     this.rollAtk = false;
     this.perfectDone = false;
     this.setState('dodge');
@@ -383,9 +525,9 @@ class Player {
     this.y += Math.sin(this.dodgeDir) * sp * dt;
     if (this.t >= DODGE_DUR) {
       this.setState('move');
-      if (this.rollAtk && ROLL_ATTACKS[this.weaponKey]) {
+      if (this.rollAtk) {
         this.rollAtk = false;
-        ROLL_ATTACKS[this.weaponKey](this);
+        startMove(this, 'roll');
       }
     }
   }
@@ -422,6 +564,7 @@ class Player {
   updateAttack(dt, m) {
     const a = this.atk;
     const d = a.def;
+    if (this.mode > 0) dt *= 1.15;            // Dämonenmodus: schneller
     a.t += dt;
     const prev = a.phase;
     const total = d.windup + d.active + d.recovery;
@@ -457,7 +600,7 @@ class Player {
 
     if (a.phase === 'done') {
       this.atk = null;
-      this.comboTimer = 0.45;
+      this.comboTimer = 0.5;
       this.setState('move');
     }
   }
@@ -491,11 +634,12 @@ class Player {
       tip = hd >= d.range * 0.6 ? 1.25 : hd < d.range * 0.35 ? 0.75 : 1;
       if (tip > 1) FX.ring(tg.x, tg.y, 22, '#ffe0c8', 10);
     }
-    const res = m.takeDamage(d.damage * tip * rand(0.92, 1.08) * this.useEmpower(), {
+    const res = m.takeDamage(d.damage * tip * (this.atk.mult || 1) * sharpLevel(this.sharp).dmg * (this.mode > 0 ? 1.15 : 1) * rand(0.92, 1.08) * this.useEmpower(), {
       x: tg.x, y: tg.y, part: tg.part,
-      stagger: d.stagger, staggerMult: d.staggerMult, big: d.big, by: this,
+      stagger: d.stagger, staggerMult: d.staggerMult, big: d.big, blunt: d.blunt, by: this,
     });
     if (!res) return;
+    this.addGauge(d.gain * GAUGE_GAIN * (tip > 1 ? 1.5 : 1));
     const boost = res.weak ? 1.3 : 1;
     hitStopOn(d.hitstop * boost, this, m);
     personalFX(this, 'shake', d.shake * boost);
@@ -505,6 +649,7 @@ class Player {
     if (d.kind === 'pound') FX.ring(this.x, this.y, d.range * 0.8, '#c9a97a', 24);
     Sound.play('hit', clamp(res.dmg / 60, 0, 1));
     if (res.weak) Sound.play('crit');
+    this.wearWeapon(m, d, tg.part);
   }
 
   // ---------------- Pfeile ----------------
@@ -542,6 +687,7 @@ class Player {
           const res = m.takeDamage(a.dmg * dm * rand(0.95, 1.05) * this.useEmpower(), {
             x: a.x, y: a.y, part: tg.part, big: a.lvl >= 2 && dm > 1, by: this,
           });
+          if (dm > 1) this.addGauge([0, 1, 4, 2.5][a.lvl]);
           hitStopOn(a.lvl >= 2 ? 0.045 : 0.025, m);
           personalFX(this, 'shake', 0.06 + 0.04 * a.lvl);
           FX.spark(a.x, a.y, '#ffe9b0', a.lvl >= 2 ? 20 : 14);
@@ -594,6 +740,7 @@ class Player {
         const chip = Math.max(1, Math.round(h.damage * ((T ? T.chip : 0.05) + (rage ? 0.08 : 0)) * (G.chip || 1)));
         this.st -= cost;
         this.stDelay = 0.75;
+        if (this.weaponKey === 'lance') this.addGauge(14);
         this.blockFlash = 0.15;
         this.push(h.x, h.y, h.kb * 0.45);
         hitStopOn(0.05, this);
@@ -618,9 +765,25 @@ class Player {
   }
 
   takeHit(dmg, h, stun) {
+    // Superpanzerung: Schulterstoß und große Finisher laufen durch, solange man es überlebt
+    const a = this.atk;
+    if (a && a.def.armor && a.phase !== 'recovery' && this.hp > dmg * ARMOR_DAMAGE) {
+      const cut = Math.max(1, Math.round(dmg * ARMOR_DAMAGE));
+      this.hp -= cut;
+      this.stats.hitsTaken++;
+      this.invuln = 0.5;
+      this.hurtFlash = 0.15;
+      FX.number(this.x, this.y - 24, cut, '#ffb05a', 22);
+      FX.ring(this.x, this.y, 30, '#ffe0a0', 14);
+      personalFX(this, 'shake', 0.4);
+      Sound.play('block');
+      if (h.poison) this.addPoison(h.poison, true);
+      return;
+    }
     this.hp = Math.max(0, this.hp - dmg);
     this.stats.hitsTaken++;
     this.atk = null;
+    this.move = null;
     this.queued = null;
     this.charge = 0;
     this.chargeLevel = 0;
@@ -652,9 +815,12 @@ class Player {
     this.facing = Math.atan2(m.y - this.y, m.x - this.x);
     this.setState('attack');
     this.atk = { def: LANCE_COUNTER, t: 0, phase: 'windup', hit: true, tick: 0, angle: this.facing };
+    this.move = 'counter';
+    this.moveFrom = null;
     this.queued = null;
     this.blockFlash = 0.2;
 
+    this.addGauge(35);
     m.interrupt(0.9);
     const dd = Math.max(1, dist(m.x, m.y, this.x, this.y));
     const hx = m.x + ((this.x - m.x) / dd) * m.r * 0.8;
@@ -715,7 +881,8 @@ class Player {
     if (!dodge && this.state !== 'dead') {
       ctx.translate(this.x, this.y);
       ctx.rotate(this.facing);
-      this.weapon.draw(ctx, this);
+      if (this.state === 'drink') drawPotion(ctx, this.r * 0.95, 0, 0.9, true);
+      else this.weapon.draw(ctx, this);
     }
     ctx.restore();
 
@@ -740,6 +907,20 @@ class Player {
       }
     }
 
+    if (this.state === 'drink') {
+      // Fortschritt beim Trinken
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, r + 14, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = '#8fe08a';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, r + 14, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, this.t / POTION_TIME));
+      ctx.stroke();
+    }
+
     if (this.poison > 0 && this.state !== 'dead') {
       // giftgrüne Bläschen über dem Kopf
       ctx.fillStyle = '#9be05a';
@@ -747,6 +928,18 @@ class Player {
         const k = (this.anim * 1.2 + i / 3) % 1;
         ctx.globalAlpha = 1 - k;
         fillCircle(ctx, this.x - 8 + i * 8, this.y - r - 6 - k * 16, 2.5 + k * 1.5);
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (this.mode > 0 && this.state !== 'dead') {
+      // Dämonenmodus: rote Glut um die Figur
+      ctx.fillStyle = `rgba(255,70,100,${0.16 + 0.06 * Math.sin(this.anim * 10)})`;
+      fillCircle(ctx, this.x, this.y, r + 12);
+      ctx.fillStyle = '#ff6a8a';
+      for (let i = 0; i < 5; i++) {
+        const k = (this.anim * 1.5 + i / 5) % 1;
+        ctx.globalAlpha = 1 - k;
+        fillCircle(ctx, this.x + Math.sin(i * 2.4) * (r + 4), this.y + Math.cos(i * 2.4) * 8 - k * 26, 3 - k * 2);
       }
       ctx.globalAlpha = 1;
     }

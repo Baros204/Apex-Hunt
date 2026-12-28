@@ -326,10 +326,11 @@ function backToLobbyAll() {
 }
 
 // ---------------- Menüs ----------------
+// Hover wählt nur aus, wenn die Maus bewegt wurde – sonst würde ein ruhender Zeiger die Tasten übersteuern.
 // Liste mit W/S bzw. Pfeiltasten, Maus-Hover, Enter oder Klick. Gibt den gewählten Index oder -1 zurück.
 function menuNav(count, key) {
   const hover = UI.hitTest(Input.mouse.x, Input.mouse.y);
-  if (hover >= 0 && hover < count && Input.aimMode === 'mouse') UI[key] = hover;
+  if (hover >= 0 && hover < count && Input.mouseMoved) UI[key] = hover;
   if (Input.wasPressed('up')) { UI[key] = (UI[key] + count - 1) % count; Sound.play('ui'); }
   if (Input.wasPressed('down')) { UI[key] = (UI[key] + 1) % count; Sound.play('ui'); }
   for (let i = 0; i < count && i < 5; i++) if (Input.wasPressed('n' + (i + 1))) return i;
@@ -340,7 +341,7 @@ function menuNav(count, key) {
 
 function menuSelect(count, indexKey, onPick, vertical = false) {
   const hover = UI.hitTest(Input.mouse.x, Input.mouse.y);
-  if (hover >= 0 && Input.aimMode === 'mouse') UI[indexKey] = hover;
+  if (hover >= 0 && Input.mouseMoved) UI[indexKey] = hover;
   if (Input.wasPressed('left')) { UI[indexKey] = (UI[indexKey] + count - 1) % count; Sound.play('ui'); }
   if (Input.wasPressed('right')) { UI[indexKey] = (UI[indexKey] + 1) % count; Sound.play('ui'); }
   if (vertical && Input.wasPressed('up')) { UI[indexKey] = (UI[indexKey] + count - 1) % count; Sound.play('ui'); }
@@ -350,6 +351,17 @@ function menuSelect(count, indexKey, onPick, vertical = false) {
   }
   if (Input.wasPressed('confirm')) return onPick(UI[indexKey]);
   if (Input.wasPressed('click') && hover >= 0) return onPick(hover);
+}
+
+// Monsterliste: Das Mausrad verschiebt nur den sichtbaren Ausschnitt. Tasten holen die Auswahl wieder ins Bild.
+const WHEEL_ROW = 100;   // so viele Pixel Mausrad = eine Zeile (eine Raste bei üblichen Mäusen)
+function scrollMonsterList() {
+  if (!Input.wheel) return;
+  const max = Math.max(0, MONSTER_ORDER.length - MONSTER_ROWS);
+  UI.wheelRest += Input.wheel;
+  const rows = Math.trunc(UI.wheelRest / WHEEL_ROW);
+  UI.wheelRest -= rows * WHEEL_ROW;
+  UI.monsterScroll = clamp(UI.monsterScroll + rows, 0, max);
 }
 
 const goBack = () => Input.wasPressed('pause') || Input.wasPressed('back');
@@ -372,15 +384,21 @@ function updateMenus() {
         Sound.play('ui');
       });
       break;
-    case 'monsters':
+    case 'monsters': {
       if (goBack()) { Game.state = 'weapons'; Sound.play('ui'); return; }
+      const before = UI.monsterIndex;
       menuSelect(MONSTER_ORDER.length, 'monsterIndex', (i) => {
         Game.monsterKey = MONSTER_ORDER[i];
         UI.monsterIndex = i;
         Game.state = 'arenas';
         Sound.play('ui');
       }, true);
+      if (UI.monsterIndex !== before) {
+        UI.monsterScroll = clamp(UI.monsterScroll, UI.monsterIndex - MONSTER_ROWS + 1, UI.monsterIndex);
+      }
+      scrollMonsterList();
       break;
+    }
     case 'arenas':
       if (goBack()) { Game.state = 'monsters'; Sound.play('ui'); return; }
       menuSelect(ARENA_ORDER.length + 1, 'arenaIndex', (i) => {
@@ -506,6 +524,7 @@ const OPTION_ITEMS = [
   { key: 'sfx', label: 'Soundeffekte', kind: 'slider' },
   { key: 'shake', label: 'Bildschirmwackeln', kind: 'slider' },
   { key: 'numbers', label: 'Schadenszahlen', kind: 'toggle' },
+  { key: 'comboHints', label: 'Kombo-Hilfe', kind: 'toggle' },
   { key: 'name', label: 'Spielername', kind: 'text' },
   { key: 'fullscreen', label: 'Vollbild', kind: 'action' },
   { key: 'back', label: 'Zurück', kind: 'action' },
@@ -575,7 +594,7 @@ function updateOptions() {
   if (Input.wasPressed('pause') || Input.wasPressed('back') || Input.wasPressed('options')) { closeOptions(); return; }
   const n = OPTION_ITEMS.length;
   const hover = UI.hitTest(Input.mouse.x, Input.mouse.y);
-  if (hover >= 0 && Input.aimMode === 'mouse') UI.optionIndex = hover;
+  if (hover >= 0 && Input.mouseMoved) UI.optionIndex = hover;
   if (Input.wasPressed('up')) { UI.optionIndex = (UI.optionIndex + n - 1) % n; Sound.play('ui'); }
   if (Input.wasPressed('down')) { UI.optionIndex = (UI.optionIndex + 1) % n; Sound.play('ui'); }
   const item = OPTION_ITEMS[UI.optionIndex];
