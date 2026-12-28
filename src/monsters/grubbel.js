@@ -35,6 +35,11 @@ MONSTER_TYPES.grubbel = {
     { key: 'bristles', name: 'Borstenkamm', part: 'Flanke', hp: 220, text: 'Borstenkamm zerfetzt!',
       effectText: 'Die Flanke ist jetzt verwundbar', partMult: { 'Flanke': 1.35 } },
   ],
+  counter: 'Wühlstampfer',
+  chains: [
+    { after: 'Hauerstoß', then: 'Wühlstampfer', p: 0.2, rage: 0.4 },
+    { after: 'Rammstoß', then: 'Hufkick', p: 0.4, rage: 0.6 },
+  ],
   attacks: [
     { kind: 'cone', name: 'Hauerstoß', dir: 'front', maxD: 190, w: 5,
       cfg: { tele: 0.85, range: 135, arc: 90, dmg: 16, kb: 320, lunge: 260 }, rage: { count: 2, followTele: 0.55 } },

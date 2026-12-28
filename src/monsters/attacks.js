@@ -21,6 +21,7 @@ const ATTACK_DEFAULTS = {
   donut:  { inner: 150, outer: 560, kb: 380, rec: 0.9, fatigue: 18 },
   blink:  { gone: 0.35, dist: 130, strikeTele: 0.38, range: 130, arc: 120, kb: 380, lunge: 140, count: 1, followTele: 0.35, rec: 0.6, trackRate: 3 },
   clones: { n: 2, radius: 320, speed: 900, dist: 640, kb: 450, rec: 0.9, trackRate: 2, fatigue: 18 },
+  hop:    { act: 0.34, speed: 700, rec: 0.12, fatigue: 6, trackRate: 5 },
   waves:  { count: 3, gap: 0.55, speed: 330, width: 30, maxR: 760, kb: 300, rec: 0.7 },
 };
 
@@ -140,6 +141,31 @@ function hitPlayers(m, a, test, h) {
 }
 
 const MONSTER_ATTACKS = {
+  // ---------- Absetzen: Satz rückwärts, weg vom Spieler (ohne Schaden), meist folgt ein Angriff ----------
+  hop: {
+    start() {},
+    update(m, p, dt, a) {
+      const c = a.cfg;
+      m.turnTo(p, c.trackRate, dt);
+      if (a.phase === 'tele') {
+        m.pose.stretch = 1 - 0.14 * (a.t / a.tele);
+        if (a.t >= a.tele) {
+          a.phase = 'act'; a.t = 0;
+          a.dir = m.angleTo(p) + Math.PI;
+          FX.burst(m.x, m.y + m.r * 0.4, m.type.dust || '#8c7a5c', 12, 180, 5, 0.5);
+          Sound.play('dash');
+        }
+      } else if (a.phase === 'act') {
+        m.pose.air = Math.sin(Math.PI * Math.min(1, a.t / c.act)) * 34;
+        m.move(Math.cos(a.dir) * c.speed * dt, Math.sin(a.dir) * c.speed * dt);
+        if (a.t >= c.act) { a.phase = 'rec'; a.t = 0; }
+      } else if (a.t >= c.rec) {
+        m.endAttack();
+      }
+    },
+    drawGround() {},
+  },
+
   // ---------- Kegel: Hieb, Biss, Kick nach hinten, 360°-Schwanzwirbel ----------
   cone: {
     start(m, p, a) { a.left = a.cfg.count; a.side = 1; },

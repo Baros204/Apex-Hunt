@@ -28,7 +28,7 @@ function netReplacer(k, v) {
 
 // Felder von Spielern/Monster, die nur der Host zum Rechnen braucht (spart Bandbreite)
 const NET_HOST_ONLY = new Set(['moveAngle', 'stDelay', 'stunDur', 'vx', 'vy', 'kbx', 'kby', 'inX', 'inY',
-  'dodgeBuf', 'healBuf', 'whetBuf', 'whetN', 'moveCost', 'koAcc', 'koMax', 'legAcc', 'legMax', 'combo', 'comboTimer', 'queued', 'msgCd', 'freeze', 'farT', 'behindT', 'nextAtk', 'staggerAcc',
+  'dodgeBuf', 'healBuf', 'whetBuf', 'whetN', 'moveCost', 'koAcc', 'koMax', 'legAcc', 'legMax', 'chainN', 'pressure', 'flankT', 'blockN', 'counterCd', 'hopCd', 'punishCd', 'combo', 'comboTimer', 'queued', 'msgCd', 'freeze', 'farT', 'behindT', 'nextAtk', 'staggerAcc',
   'staggerThreshold', 'roarPushed', 'dmgMult', 'delayMult', 'staggerMult', 'players', 'stateDur',
   'lastWeak', 'resonanceCd', 'fatigue', 'reviveLast', 'reviving', 'rollAtk', 'perfectDone', 'cdT', 'poisonTick', 'beamT']);
 

@@ -40,6 +40,14 @@ MONSTER_TYPES.dorna = {
       effectText: 'Kein Rankenlasso mehr · Rankenpeitsche schwächer',
       disable: ['Rankenlasso'], mods: { 'Rankenpeitsche': { dmg: 0.7, range: 0.85 } } },
   ],
+  counter: 'Wurzelschlag',
+  feint: 0.1,
+  chains: [
+    { after: 'Rankenpeitsche', then: 'Wurzelschlag', p: 0.25, rage: 0.4 },
+    { after: 'Rankenlasso', then: 'Rankenpeitsche', p: 0.3, rage: 0.5 },
+    { after: 'Dornenspur', then: 'Rankenlasso', p: 0.3, rage: 0.5 },
+    { after: 'Dornenkreis', then: 'Wurzelschlag', p: 0.35, rage: 0.6 },
+  ],
   attacks: [
     { kind: 'cone', name: 'Rankenpeitsche', dir: 'front', maxD: 200, w: 5,
       cfg: { tele: 0.65, range: 170, arc: 140, dmg: 15, lunge: 60, count: 2, followTele: 0.45 }, rage: { count: 3 } },

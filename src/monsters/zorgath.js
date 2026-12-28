@@ -55,6 +55,15 @@ MONSTER_TYPES.zorgath = {
       effectText: 'Schwanzschlag schwächer · Schwanz nicht mehr gepanzert',
       partMult: { 'Schwanzpanzer': 1.0 }, mods: { 'Schwanzschlag': { dmg: 0.6, range: 0.8 } } },
   ],
+  counter: 'Schwanzschlag',
+  hop: ['Leerenansturm', 'Feueratem', 'Sturzflug'],
+  feint: 0.2,
+  chains: [
+    { after: 'Klauenhieb', then: 'Schwanzschlag', p: 0.45, rage: 0.60 },
+    { after: 'Leerenansturm', then: 'Schwanzschlag', p: 0.55, rage: 0.75 },
+    { after: 'Sturzflug', then: 'Erdbeben', p: 0.55, rage: 0.75 },
+    { after: 'Schwanzschlag', then: 'Feueratem', p: 0.45, rage: 0.60, phase: 3 },
+  ],
   attacks: [
     { kind: 'cone', name: 'Klauenhieb', dir: 'front', maxD: 195, w: 5,
       cfg: { tele: 0.55, range: 150, arc: 120, dmg: 20, lunge: 180, count: 2, followTele: 0.38 }, rage: { count: 3 } },

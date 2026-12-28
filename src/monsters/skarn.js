@@ -61,6 +61,13 @@ MONSTER_TYPES.skarn = {
       effectText: 'Kein Giftstich mehr · Gift schwächer',
       disable: ['Giftstich'], mods: { 'Giftspucke': { poison: 0.5, pool: 0.6 }, 'Giftnebel': { poison: 0.5 } } },
   ],
+  counter: 'Schwanzfeger',
+  feint: 0.18,
+  chains: [
+    { after: 'Scherenhieb', then: 'Giftstich', p: 0.50, rage: 0.70 },
+    { after: 'Untergraben', then: 'Schwanzfeger', p: 0.55, rage: 0.75 },
+    { after: 'Giftspucke', then: 'Untergraben', p: 0.40, rage: 0.55 },
+  ],
   attacks: [
     { kind: 'cone', name: 'Scherenhieb', dir: 'front', maxD: 170, w: 5,
       cfg: { tele: 0.5, range: 130, arc: 110, dmg: 16, lunge: 200, count: 2, followTele: 0.35 }, rage: { count: 3 } },

@@ -19,6 +19,13 @@
 //   Angriffe mit { phase: 2 } gibt es erst ab Phase 2. Die Wut bei 50 % gibt es zusätzlich.
 //   { cd: 25 } = Abklingzeit in Sekunden; { priority: true } = sobald bereit, kommt er als Nächstes.
 //
+// Kampfverhalten (alles optional):
+//   chains: [{ after: 'Angriff', then: 'Angriff', p: 0.3, rage: 0.5, phase: 2 }, …]
+//     – setzt nach 'after' mit Wahrscheinlichkeit p (wütend: rage) direkt nach. Nach einer Kette ist die Lücke länger.
+//   counter: 'Angriff'  – Befreiungsschlag, wenn es zu lange am Stück getroffen wird, und nach dem Aufstehen
+//   hop: ['Angriff', …] – springt zurück, wenn jemand lange an der Flanke klebt, und setzt damit nach
+//   feint: 0.2          – Anteil der Hiebe, Stampfer und Anstürme, die verzögert kommen
+//
 // Schwierigkeit (type.difficulty): Stufe aus DIFFICULTIES – Platz nach oben für spätere Monster.
 
 const MONSTER_TYPES = {};
@@ -39,6 +46,21 @@ const diffInfo = (T) => DIFFICULTIES[clamp(T.difficulty || 1, 1, DIFF_MAX)];
 // Mehrspieler-Skalierung nach Spielerzahl (1–4): mehr Leben, mehr Schaden, kürzere Pausen
 // Ausgleich dafür, dass Kombos, Finisher und liegende Monster mehr Schaden zulassen
 const MONSTER_HP = 1.1;
+// Reaktionen aufs Spielerverhalten (Zeiten in Sekunden)
+const REACT = {
+  pressure: 0.075,       // Anteil des Lebens, der in kurzer Zeit weg sein muss → Befreiungsschlag
+  pressureDecay: 0.012,  // so viel davon vergisst es pro Sekunde
+  counterCd: 13,
+  flankTime: 1.7,        // so lange an der Flanke kleben → Absetzen
+  hopCd: 10,
+  punishCd: 9,           // Heilen/Wetzen bestrafen (ab 'Schwer')
+  punishChance: 0.6,
+  blocks: 3,             // so viele Blocks hintereinander → nicht blockbare Angriffe bevorzugt
+};
+const HOP = { kind: 'hop', name: 'Absetzen', cfg: { tele: 0.22 } };
+const CHAIN_MAX = [2, 3];      // Angriffe pro Kette: normal / wütend
+const FEINT_KINDS = ['cone', 'stomp', 'charge'];
+
 const MP_HP_MULT = [1, 1.7, 2.3, 2.9];
 function mpScaling(n) {
   n = clamp(n || 1, 1, 4);
@@ -81,6 +103,13 @@ class Monster {
     this.koMax = (T.stagger || 260) * 0.95 * sc.stagger;
     this.legAcc = 0;         // Schaden an den Beinen (Seiten des Körpers)
     this.legMax = (T.stagger || 260) * 1.5 * sc.stagger;
+    this.chainN = 1;         // Stelle in der laufenden Angriffskette
+    this.pressure = 0;       // zuletzt eingesteckter Schaden (klingt ab)
+    this.flankT = 0;
+    this.blockN = 0;         // Blocks in Folge
+    this.counterCd = 0;
+    this.hopCd = 4;
+    this.punishCd = 0;
     this.freeze = 0;
     this.target = null;      // aktuelles Ziel (Mehrspieler: wechselt je nach Wut auf einzelne Jäger)
     this.aggro = {};
@@ -148,7 +177,10 @@ class Monster {
   hitPlayer(p, h) {
     const hit = Object.assign({ src: this, counterable: true }, h);
     hit.damage = Math.round(hit.damage * this.dmgMult);
-    return p.receiveHit(hit);
+    const res = p.receiveHit(hit);
+    if (res === 'blocked') this.blockN++;
+    else if (res === 'hit') this.blockN = 0;
+    return res;
   }
 
   // Zielwahl: wer viel Schaden macht und nah ist, wird bevorzugt – mit etwas Zufall
@@ -280,6 +312,10 @@ class Monster {
     this.t += dt;
     this.flash -= dt;
     this.msgCd -= dt;
+    this.counterCd -= dt;
+    this.hopCd -= dt;
+    this.punishCd -= dt;
+    this.pressure = Math.max(0, this.pressure - this.maxHp * REACT.pressureDecay * dt);
     this.resetPose();
     this.updateHazards(dt);
     this.updateProjectiles(dt);
@@ -299,7 +335,9 @@ class Monster {
         this.updateIdle(dt, p);
         break;
       case 'attack':
-        this.atk.t += dt;
+        // verzögerter Schlag: hält in der Ausholbewegung kurz inne
+        if (this.atk.hold > 0 && this.atk.phase === 'tele' && this.atk.t >= this.atk.holdAt) this.atk.hold -= dt;
+        else this.atk.t += dt;
         MONSTER_ATTACKS[this.atk.kind].update(this, p, dt, this.atk);
         break;
       case 'tired':
@@ -315,8 +353,12 @@ class Monster {
         break;
       case 'stagger':
         if (this.t >= this.stateDur) {
+          const wasDown = this.down;
+          this.pressure = 0;
           this.setState('idle');
           this.nextAtk = 0.4;
+          // schwere Monster schlagen beim Aufstehen um sich
+          if (wasDown && this.type.difficulty >= 3) this.tryCounter(p, dist(this.x, this.y, p.x, p.y));
         }
         break;
       case 'roar':
@@ -370,7 +412,69 @@ class Monster {
       }
     }
     this.nextAtk -= dt;
+    if (this.react(dt, p, d, rel)) return;
     if (this.nextAtk <= 0) this.chooseAttack(p, d, rel);
+  }
+
+  // ---------------- Reaktionen & Ketten ----------------
+  react(dt, p, d, rel) {
+    const T = this.type;
+    // zu lange ungestraft draufgehauen
+    if (this.pressure > this.maxHp * REACT.pressure && this.tryCounter(p, d)) return true;
+    // klebt an der Flanke
+    const flank = d < this.r + 130 && rel > 50 * DEG && rel < 135 * DEG;
+    this.flankT = flank ? this.flankT + dt : Math.max(0, this.flankT - dt);
+    if (T.hop && this.flankT > REACT.flankTime && this.hopCd <= 0) {
+      this.flankT = 0;
+      this.hopCd = REACT.hopCd;
+      this.startAttack(HOP, p);
+      return true;
+    }
+    // heilt oder wetzt in Sichtweite: schneller Angriff auf Distanz
+    if (T.difficulty >= 3 && this.punishCd <= 0 && (p.state === 'drink' || p.state === 'whet') && p.t > 0.2) {
+      this.punishCd = REACT.punishCd;
+      if (Math.random() < REACT.punishChance) {
+        const e = T.attacks.filter((x) => (x.minD || 0) >= 100 && !x.cd && x.cfg.tele <= 0.8 && this.usable(x, d, rel));
+        if (e.length) { this.startAttack(e[Math.floor(Math.random() * e.length)], p); return true; }
+      }
+    }
+    return false;
+  }
+
+  tryCounter(p, d) {
+    const e = this.type.attacks.find((x) => x.name === this.type.counter);
+    if (!e || this.counterCd > 0 || this.isDisabled(e.name) || d > (e.maxD || 1e9)) return false;
+    this.counterCd = REACT.counterCd;
+    this.pressure = 0;
+    this.startAttack(e, p);
+    return true;
+  }
+
+  // Passt ein Angriff gerade? (etwas großzügiger als chooseAttack, weil beim Ausholen noch gezielt wird)
+  usable(e, d, rel) {
+    if ((e.rageOnly && !this.enraged) || (e.phase && this.phase < e.phase) || this.isDisabled(e.name)) return false;
+    if (e.cd && this.anim < (this.cdT[e.name] || 0)) return false;
+    if (d < (e.minD || 0) || d > (e.maxD || 1e9) + 30) return false;
+    if (e.dir === 'front' && rel > 75 * DEG) return false;
+    if (e.dir === 'rear' && rel < 100 * DEG) return false;
+    return true;
+  }
+
+  chainsAfter(name) {
+    return (this.type.chains || []).filter((c) => c.after === name && (!c.phase || this.phase >= c.phase));
+  }
+
+  // Nach einem Angriff direkt nachsetzen; false = nichts passt, Kette endet
+  continueChain(a) {
+    const p = this.target;
+    if (!a || !a.chain || !p || !p.alive) return false;
+    const d = dist(this.x, this.y, p.x, p.y);
+    const rel = Math.abs(angleDiff(this.facing, this.angleTo(p)));
+    const names = a.kind === 'hop' ? this.type.hop : this.chainsAfter(a.name).map((c) => c.then);
+    const opts = this.type.attacks.filter((e) => names.includes(e.name) && this.usable(e, d, rel));
+    if (!opts.length) return false;
+    this.startAttack(opts[Math.floor(Math.random() * opts.length)], p, this.chainN + 1);
+    return true;
   }
 
   // Wählt per Gewichtung einen passenden Angriff. Ohne passenden Angriff dreht es weiter.
@@ -392,6 +496,7 @@ class Monster {
       if (d > 300 && e.wFar != null) w = e.wFar;
       if (this.farT > 2.5 && (e.minD || 0) >= 150) w *= 3;  // Gegen Weglaufen: Distanz schließen
       if (e === this.lastAtk) w *= 0.25;
+      if (this.blockN >= REACT.blocks && e.cfg.unblockable) w *= 4;   // wer nur blockt, bekommt das hier
       if (w > 0) opts.push([e, w]);
     }
     if (!opts.length) return false;
@@ -399,7 +504,8 @@ class Monster {
     return true;
   }
 
-  startAttack(e, p) {
+  // n = Stelle in einer Angriffskette (1 = einzelner Angriff oder Auftakt)
+  startAttack(e, p, n = 1) {
     const cfg = Object.assign({}, ATTACK_DEFAULTS[e.kind], e.cfg, this.enraged && e.rage ? e.rage : {});
     // zerbrochene Teile schwächen Angriffe ab
     for (const b of this.type.breaks || []) {
@@ -407,10 +513,25 @@ class Monster {
       if (!mod) continue;
       for (const k in mod) if (typeof cfg[k] === 'number') cfg[k] = k === 'count' ? Math.max(1, Math.round(cfg[k] * mod[k])) : cfg[k] * mod[k];
     }
+    // Wird nachgesetzt? Dann kurze Erholung – am Ende einer Kette dafür eine längere
+    this.chainN = n;
+    let chain = e === HOP;
+    if (!chain && n < CHAIN_MAX[this.enraged ? 1 : 0]) {
+      const best = Math.max(0, ...this.chainsAfter(e.name).map((c) => (this.enraged ? c.rage : c.p)));
+      chain = Math.random() < best;
+    }
+    if (chain && e !== HOP) cfg.rec *= 0.35;
+    else if (n > 1) cfg.rec = cfg.rec * 1.25 + 0.25;
+    if (n > 1) cfg.tele = Math.max(Math.min(cfg.tele, 0.4), cfg.tele * 0.8);
+    if (cfg.unblockable) this.blockN = 0;
     this.lastAtk = e;
     if (e.cd) this.cdT[e.name] = this.anim + e.cd;
     this.fatigue += (cfg.fatigue || 12) * (this.enraged ? 0.75 : 1);
-    this.atk = { kind: e.kind, entry: e, cfg, phase: 'tele', t: 0, hits: [], tele: cfg.tele / this.spd };
+    this.atk = { kind: e.kind, entry: e, cfg, phase: 'tele', t: 0, hits: [], tele: cfg.tele / this.spd, name: e.name, chain };
+    if (this.type.feint && FEINT_KINDS.includes(e.kind) && Math.random() < this.type.feint) {
+      this.atk.hold = rand(0.28, 0.45);
+      this.atk.holdAt = Math.max(0, Math.min(this.atk.tele * 0.6, this.atk.tele - 0.34));   // vor dem Funkeln
+    }
     MONSTER_ATTACKS[e.kind].start(this, p, this.atk);
     this.setState('attack');
     this.farT = 0;
@@ -425,9 +546,11 @@ class Monster {
   endAttack() {
     const T = this.type;
     const range = this.enraged ? T.rageDelay : T.delay;
+    const done = this.atk;
     this.atk = null;
     this.airborne = false;
     this.hidden = false;
+    if (this.fatigue < (T.fatigueMax || 100) && this.continueChain(done)) return;
     this.setState('idle');
     this.nextAtk = rand(range[0], range[1]) * this.delayMult;
     if (this.fatigue >= (T.fatigueMax || 100)) this.tire();
@@ -628,6 +751,7 @@ class Monster {
     this.hp = Math.max(0, this.hp - dmg);
     this.flash = 0.09;
     const by = info.by;
+    if (by && !this.down) this.pressure += dmg;
     if (by) {
       by.stats.damage += dmg;
       by.stats.maxHit = Math.max(by.stats.maxHit, dmg);

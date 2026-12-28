@@ -39,6 +39,15 @@ MONSTER_TYPES.umbra = {
       effectText: 'Weniger Schattenkopien · Schweif verwundbar',
       partMult: { 'Rauchschweif': 1.15 }, mods: { 'Spiegelbilder': { n: 0.5 } } },
   ],
+  counter: 'Schattenwellen',
+  hop: ['Mondsicheln', 'Schattensprung'],
+  feint: 0.22,
+  chains: [
+    { after: 'Schattenklaue', then: 'Schattensprung', p: 0.50, rage: 0.65 },
+    { after: 'Schattensprung', then: 'Schattenklaue', p: 0.45, rage: 0.65 },
+    { after: 'Mondsicheln', then: 'Schattensprung', p: 0.50, rage: 0.70 },
+    { after: 'Spiegelbilder', then: 'Schattenwellen', p: 0.45, rage: 0.65 },
+  ],
   attacks: [
     { kind: 'cone', name: 'Schattenklaue', dir: 'front', maxD: 170, w: 5,
       cfg: { tele: 0.42, range: 125, arc: 110, dmg: 16, lunge: 280, count: 2, followTele: 0.3 }, rage: { count: 3 } },

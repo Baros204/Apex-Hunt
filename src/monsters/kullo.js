@@ -38,6 +38,11 @@ MONSTER_TYPES.kullo = {
       effectText: 'Stachelkranz und Igelstellung schwächer',
       mods: { 'Stachelkranz': { count: 0.6, dmg: 0.7 }, 'Igelstellung': { dmg: 0.6, radius: 0.8 } } },
   ],
+  counter: 'Igelstellung',
+  chains: [
+    { after: 'Schnauzenstoß', then: 'Stachelkranz', p: 0.25, rage: 0.45 },
+    { after: 'Stachelkranz', then: 'Kullerball', p: 0.25, rage: 0.4 },
+  ],
   attacks: [
     { kind: 'cone', name: 'Schnauzenstoß', dir: 'front', maxD: 180, w: 5,
       cfg: { tele: 0.8, range: 120, arc: 80, dmg: 14, kb: 320, lunge: 230 }, rage: { count: 2, followTele: 0.5 } },

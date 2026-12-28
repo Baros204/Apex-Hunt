@@ -36,6 +36,14 @@ MONSTER_TYPES.kragmor = {
       effectText: 'Rücken verwundbar · weniger Glutregen',
       partMult: { 'Rückenstacheln': 1.25 }, mods: { 'Glutregen': { count: 0.6 } } },
   ],
+  counter: 'Bodenstampfer',
+  hop: ['Ansturm', 'Glutregen'],
+  feint: 0.12,
+  chains: [
+    { after: 'Prankenhieb', then: 'Bodenstampfer', p: 0.25, rage: 0.4 },
+    { after: 'Ansturm', then: 'Schwanzfeger', p: 0.45, rage: 0.65 },
+    { after: 'Aschensprung', then: 'Prankenhieb', p: 0.4, rage: 0.6 },
+  ],
   attacks: [
     { kind: 'cone', name: 'Prankenhieb', dir: 'front', maxD: 200, w: 5,
       cfg: { tele: 0.7, range: 150, arc: 125, dmg: 18, lunge: 220 }, rage: { count: 2 } },

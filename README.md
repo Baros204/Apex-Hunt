@@ -94,6 +94,11 @@ Werden im Browser gespeichert.
 - **Heiltränke:** 3 pro Kampf und Jäger, je +50 Leben. Trinken dauert gut eine Sekunde und bremst;
   ein Treffer oder eine Ausweichrolle bricht ab, der Trank bleibt dann erhalten. Kein Nachschub, auch nicht nach einer Ohnmacht.
 - **Rollangriffe:** Angriff während der Ausweichrolle – Schulterstoß, Rollschnitt, Schildstoß, Aufwärtshieb, Rollschuss, Funkenfächer, Kettenwirbel
+- **Angriffsketten:** Monster setzen nach manchen Angriffen direkt nach, wütend öfter. Danach ist die Lücke für dich länger.
+  Stärkere Monster verzögern einzelne Schläge – das Funkeln zeigt immer den echten Moment.
+- **Monster reagieren auf dich:** Wer zu lange am Stück draufhaut, löst einen Befreiungsschlag aus; wer an der Flanke klebt,
+  vor dem springen manche zurück; wer nur blockt, bekommt eher nicht blockbare Angriffe. Ab *Schwer* bestrafen sie
+  Heilen und Wetzen in ihrer Nähe und schlagen beim Aufstehen um sich.
 - **Erschöpfung:** Nach vielen Angriffen oder langem Hinterherrennen schnauft das Monster ein paar Sekunden
   und gerät leichter ins Taumeln
 - Blocken kostet je nach Monster Ausdauer und etwas Leben; lila markierte Angriffe sind nicht blockbar

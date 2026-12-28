@@ -42,6 +42,14 @@ MONSTER_TYPES.vexra = {
       effectText: 'Kopf verwundbarer · Funkenschwarm schwächer',
       partMult: { 'Kopf': 1.5 }, mods: { 'Funkenschwarm': { count: 0.6 } } },
   ],
+  counter: 'Schwanzpeitsche',
+  hop: ['Funkenschwarm', 'Sturmlauf', 'Blitzsprung'],
+  feint: 0.18,
+  chains: [
+    { after: 'Klauenbiss', then: 'Schwanzpeitsche', p: 0.45, rage: 0.65 },
+    { after: 'Blitzsprung', then: 'Klauenbiss', p: 0.55, rage: 0.75 },
+    { after: 'Sturmlauf', then: 'Schwanzpeitsche', p: 0.50, rage: 0.70 },
+  ],
   attacks: [
     { kind: 'cone', name: 'Klauenbiss', dir: 'front', maxD: 170, w: 5,
       cfg: { tele: 0.45, range: 125, arc: 100, dmg: 15, lunge: 300, count: 2, followTele: 0.3 }, rage: { count: 3 } },
