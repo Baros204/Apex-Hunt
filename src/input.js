@@ -28,9 +28,11 @@ const Input = {
     KeyN: 'music',
     KeyB: 'sfx',
     KeyO: 'options',
+    KeyE: 'interact',
     KeyC: 'copy',
-    Digit1: 'n1', Digit2: 'n2', Digit3: 'n3', Digit4: 'n4', Digit5: 'n5',
-    Numpad1: 'n1', Numpad2: 'n2', Numpad3: 'n3', Numpad4: 'n4', Numpad5: 'n5',
+    KeyT: 'arena',
+    Digit1: 'n1', Digit2: 'n2', Digit3: 'n3', Digit4: 'n4', Digit5: 'n5', Digit6: 'n6', Digit7: 'n7', Digit8: 'n8', Digit9: 'n9',
+    Numpad1: 'n1', Numpad2: 'n2', Numpad3: 'n3', Numpad4: 'n4', Numpad5: 'n5', Numpad6: 'n6', Numpad7: 'n7', Numpad8: 'n8', Numpad9: 'n9',
     Enter: 'confirm', NumpadEnter: 'confirm',
   },
 
@@ -138,7 +140,7 @@ const Input = {
 };
 
 // Aktionen, die eine Spielfigur abfragt
-const PLAYER_ACTIONS = ['attack', 'special', 'dodge'];
+const PLAYER_ACTIONS = ['attack', 'special', 'dodge', 'interact'];
 
 // Steuerung einer Spielfigur. Die Figur fragt nur dieses Objekt ab – nie direkt Input.
 // Tastendrücke werden gezählt und erst mit endFrame() als verarbeitet markiert. So geht kein

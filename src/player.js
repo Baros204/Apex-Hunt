@@ -8,6 +8,14 @@ const DODGE_DUR = 0.38;
 const DODGE_IFRAMES = 0.27;   // Unverwundbarkeit ab Beginn der Rolle
 const DODGE_SPEED = 560;
 const STAMINA_REGEN = 32;
+const PERFECT_WINDOW = 0.14;  // Treffer so kurz nach Rollenbeginn = perfektes Ausweichen
+const EMPOWER_TIME = 3;       // so lange hält der Schadensbonus danach
+const EMPOWER_MULT = 1.3;
+const DOWN_TIME = 10;         // Mehrspieler: so lange liegt man am Boden und kann wiederbelebt werden
+const REVIVE_TIME = 2;        // so lange muss ein Mitspieler E halten
+const REVIVE_RANGE = 70;
+const POISON_DPS = 5;         // Gift: Schaden pro Sekunde (bringt einen nie ganz zu Boden)
+const POISON_MAX = 8;
 
 // Farben je Spielerplatz (Umhang, Umhang-Rand, Helmbusch) – im Mehrspieler erkennbar
 const PLAYER_COLORS = [
@@ -18,7 +26,7 @@ const PLAYER_COLORS = [
 ];
 
 function newStats() {
-  return { damage: 0, maxHit: 0, weakHits: 0, hitsTaken: 0, dodges: 0, counters: 0, faints: 0 };
+  return { damage: 0, maxHit: 0, weakHits: 0, hitsTaken: 0, dodges: 0, counters: 0, faints: 0, breaks: 0, perfect: 0, revives: 0, resonance: 0 };
 }
 
 class Player {
@@ -31,6 +39,10 @@ class Player {
     this.stats = newStats();
     this.freeze = 0;               // Hitstop nur für diese Figur (Mehrspieler)
     this.respawnT = 0;
+    this.downT = 0;                // Mehrspieler: am Boden, Mitspieler können helfen
+    this.reviveT = 0;              // Fortschritt der Wiederbelebung (an der liegenden Figur)
+    this.reviveLast = -1;
+    this.reviving = false;         // hilft gerade jemandem auf
     this.x = x;
     this.y = y;
     this.r = 17;
@@ -51,6 +63,12 @@ class Player {
     this.invuln = 0;               // Unverwundbarkeit nach einem Treffer
     this.dodgeBuf = 0;             // Eingabepuffer für Ausweichen
     this.dodgeDir = 0;
+    this.rollAtk = false;          // Angriff während der Rolle gedrückt → Rollangriff
+    this.perfectDone = false;
+    this.empower = 0;              // Schadensbonus nach perfektem Ausweichen
+    this.chargeHead = 0;           // Großschwert: Vorsprung beim Aufladen nach Schulterstoß
+    this.poison = 0;               // verbleibende Giftdauer in Sekunden
+    this.poisonTick = 0;
 
     this.atk = null;
     this.combo = 0;
@@ -59,7 +77,9 @@ class Player {
     this.charge = 0;
     this.chargeLevel = 0;
     this.blockT = 0;
-    this.projectiles = [];         // eigene Pfeile
+    this.projectiles = [];         // eigene Geschosse (Pfeile, Funken, Runen, Kettenhaken …)
+    this.beamT = 0;                // Runenstab: Zeit bis zum nächsten Strahl-Treffer
+    this.beamLen = 0;              // Runenstab: aktuelle Strahllänge (fürs Zeichnen)
 
     this.anim = 0;
     this.walk = 0;
@@ -119,12 +139,20 @@ class Player {
     this.hurtFlash -= dt;
     this.blockFlash -= dt;
     this.dodgeBuf -= dt;
+    this.empower = Math.max(0, this.empower - dt);
+    this.chargeHead = Math.max(0, this.chargeHead - dt);
 
     this.updateProjectiles(dt, m);
+    if (this.state === 'dead') this.poison = 0;
+    else if (this.poison > 0) this.updatePoison(dt);
 
     if (this.state === 'dead') {
       this.applyKnockback(dt);
-      if (this.respawnT > 0) {
+      if (this.downT > 0) {
+        this.downT -= dt;
+        if (Game.time - this.reviveLast > 0.15) this.reviveT = Math.max(0, this.reviveT - dt);
+        if (this.downT <= 0) Game.onBleedOut(this);
+      } else if (this.respawnT > 0) {
         this.respawnT -= dt;
         if (this.respawnT <= 0) this.respawn(game);
       }
@@ -145,6 +173,9 @@ class Player {
     this.inX = mx;
     this.inY = my;
     if (c.wasPressed('dodge')) this.dodgeBuf = 0.18;
+    this.updateRevive(dt);
+    // E an einem Arena-Objekt (Stützbalken, Ventil, Ranke …) – Aufhelfen geht vor
+    if (c.wasPressed('interact') && this.state === 'move' && !this.findDowned()) Arena.tryInteract(this);
 
     // Ausdauer regeneriert nach kurzer Pause
     if (this.stDelay > 0) this.stDelay -= dt;
@@ -175,6 +206,7 @@ class Player {
         this.weapon.handle(this, dt);
         break;
       case 'dodge':
+        if (this.t >= DODGE_DUR * 0.35 && (c.wasPressed('attack') || c.wasPressed('special'))) this.rollAtk = true;
         this.updateDodge(dt);
         break;
       case 'attack': {
@@ -192,9 +224,10 @@ class Player {
     }
 
     // Laufen (nur in Zuständen, die Bewegung erlauben)
-    const mult = { move: 1, charge: this.weapon.chargeMove || 0.3, block: 0.4 }[this.state] || 0;
-    const sp = PLAYER_SPEED * mult;
-    const blend = 1 - Math.exp(-20 * dt);
+    let mult = { move: 1, charge: this.weapon.chargeMove || 0.3, block: 0.4 }[this.state] || 0;
+    if (this.reviving) mult = 0;
+    const sp = PLAYER_SPEED * mult * Arena.speedMult(this.x, this.y);
+    const blend = 1 - Math.exp(-20 * Arena.friction(this.x, this.y) * dt);   // Eis: kaum bremsen
     this.vx = lerp(this.vx, this.inX * sp, blend);
     this.vy = lerp(this.vy, this.inY * sp, blend);
     let speedNow = 0;
@@ -206,10 +239,78 @@ class Player {
     this.moveAmt = lerp(this.moveAmt, speedNow / PLAYER_SPEED, 1 - Math.exp(-10 * dt));
     this.walk += speedNow * dt * 0.09;
 
+    // Frostwind schiebt
+    if (Arena.wind.x || Arena.wind.y) {
+      this.x += Arena.wind.x * dt;
+      this.y += Arena.wind.y * dt;
+    }
     this.applyKnockback(dt);
     this.clampArena();
     Arena.collide(this);
     this.ctrl.endFrame();
+  }
+
+  // Gift zehrt langsam an den Lebenspunkten, lässt aber immer 1 übrig
+  updatePoison(dt) {
+    this.poison = Math.max(0, this.poison - dt);
+    this.hp = Math.max(1, this.hp - POISON_DPS * dt);
+    this.poisonTick -= dt;
+    if (this.poisonTick <= 0) {
+      this.poisonTick = 1;
+      FX.number(this.x + rand(-10, 10), this.y - 28, '-' + POISON_DPS, '#9be05a', 15);
+      if (Math.random() < 0.6) FX.burst(this.x, this.y - 6, '#8fe05a', 3, 50, 3, 0.5);
+    }
+  }
+
+  addPoison(sec, fromHit) {
+    if (!this.alive) return;
+    const was = this.poison;
+    this.poison = Math.min(POISON_MAX, Math.max(this.poison, sec));
+    if (was <= 0) {
+      this.poisonTick = 0.5;
+      if (fromHit || this.msgCd <= 0) {
+        FX.number(this.x, this.y - 46, 'Vergiftet!', '#9be05a', 17);
+        this.msgCd = 0.6;
+      }
+    }
+  }
+
+  // Mehrspieler: liegender Mitspieler in Reichweite?
+  findDowned() {
+    if (!Game.mp) return null;
+    let best = null;
+    for (const q of Game.players) {
+      if (q === this || q.state !== 'dead' || q.downT <= 0) continue;
+      const d = dist(q.x, q.y, this.x, this.y);
+      if (d <= REVIVE_RANGE && (!best || d < dist(best.x, best.y, this.x, this.y))) best = q;
+    }
+    return best;
+  }
+
+  // E halten neben einem liegenden Mitspieler: aufhelfen (mehrere Helfer = schneller)
+  updateRevive(dt) {
+    const q = this.state === 'move' ? this.findDowned() : null;
+    this.reviving = !!(q && this.ctrl.isDown('interact'));
+    if (!this.reviving) return;
+    this.facing = Math.atan2(q.y - this.y, q.x - this.x);
+    q.reviveT += dt;
+    q.reviveLast = Game.time;
+    if (q.reviveT >= REVIVE_TIME) {
+      this.stats.revives++;
+      q.revive(this);
+    }
+  }
+
+  revive(helper) {
+    this.downT = 0;
+    this.reviveT = 0;
+    this.hp = Math.round(this.maxHp * 0.4);
+    this.st = this.maxSt * 0.5;
+    this.invuln = 1.5;
+    this.setState('move');
+    FX.ring(this.x, this.y, 46, '#9fffb0', 24);
+    FX.number(this.x, this.y - 40, `${helper.name} hilft ${this.name} auf!`, '#9fffb0', 18);
+    Sound.play('chime');
   }
 
   // Mehrspieler: nach einer Ohnmacht am Arenarand weit weg vom Monster wieder einsteigen
@@ -228,6 +329,7 @@ class Player {
     this.hp = this.maxHp;
     this.st = this.maxSt;
     this.atk = null;
+    this.poison = 0;
     this.invuln = 2;
     this.setState('move');
     Arena.collide(this);
@@ -265,6 +367,8 @@ class Player {
     this.queued = null;
     this.charge = 0;
     this.chargeLevel = 0;
+    this.rollAtk = false;
+    this.perfectDone = false;
     this.setState('dodge');
     this.stats.dodges++;
     FX.burst(this.x, this.y + 8, '#9c8a6a', 6, 90, 4, 0.35);
@@ -277,7 +381,26 @@ class Player {
     const sp = DODGE_SPEED * (0.3 + 0.7 * Math.max(0, k));
     this.x += Math.cos(this.dodgeDir) * sp * dt;
     this.y += Math.sin(this.dodgeDir) * sp * dt;
-    if (this.t >= DODGE_DUR) this.setState('move');
+    if (this.t >= DODGE_DUR) {
+      this.setState('move');
+      if (this.rollAtk && ROLL_ATTACKS[this.weaponKey]) {
+        this.rollAtk = false;
+        ROLL_ATTACKS[this.weaponKey](this);
+      }
+    }
+  }
+
+  // Treffer ganz am Anfang der Rolle: Zeitlupe (Einzelspieler), Ausdauer zurück, Schadensbonus
+  perfectDodge() {
+    this.perfectDone = true;
+    this.stats.perfect++;
+    this.st = Math.min(this.maxSt, this.st + 30);
+    this.empower = EMPOWER_TIME;
+    FX.number(this.x, this.y - 40, 'Perfekt!', '#9ff0ff', 22);
+    FX.ring(this.x, this.y, 40, '#bff6ff', 22);
+    Sound.play('chime');
+    if (!Game.mp) Game.slowmo = 0.45;
+    personalFX(this, 'screenFlash', 'rgba(140,230,255,0.22)', 0.3);
   }
 
   // ---------------- Angreifen ----------------
@@ -309,9 +432,10 @@ class Player {
 
     if (prev === 'windup' && a.phase !== 'windup' && d.kind !== 'shot') Sound.play('swing', d.big ? 1 : 0);
 
-    if (d.lunge && (a.phase === 'windup' || a.phase === 'active')) {
-      this.x += Math.cos(a.angle) * d.lunge * dt;
-      this.y += Math.sin(a.angle) * d.lunge * dt;
+    const lunge = a.lunge != null ? a.lunge : d.lunge;   // a.lunge: z. B. Kettenhaken-Sprung
+    if (lunge && (a.phase === 'windup' || a.phase === 'active')) {
+      this.x += Math.cos(a.angle) * lunge * dt;
+      this.y += Math.sin(a.angle) * lunge * dt;
     }
 
     if (a.phase === 'active' && !d.noHit && m && m.alive) {
@@ -347,13 +471,27 @@ class Player {
       const hx = tg.x + ((this.x - tg.x) / dd) * tg.r * 0.8;
       const hy = tg.y + ((this.y - tg.y) / dd) * tg.r * 0.8;
       const part = tg.part || m.partAt(hx, hy);
-      if (!best || part.mult > best.part.mult) best = { x: hx, y: hy, part };
+      if (!best || m.partMult(part) > m.partMult(best.part)) best = { x: hx, y: hy, part };
     }
     return best;
   }
 
+  // Schadensbonus nach perfektem Ausweichen (wird beim Treffer verbraucht)
+  useEmpower() {
+    if (this.empower <= 0) return 1;
+    this.empower = 0;
+    return EMPOWER_MULT;
+  }
+
   dealDamage(m, d, tg) {
-    const res = m.takeDamage(d.damage * rand(0.92, 1.08), {
+    // Kettenklinge: Treffer mit der Spitze stärker, ganz nah schwächer
+    let tip = 1;
+    if (d.tip) {
+      const hd = dist(tg.x, tg.y, this.x, this.y);
+      tip = hd >= d.range * 0.6 ? 1.25 : hd < d.range * 0.35 ? 0.75 : 1;
+      if (tip > 1) FX.ring(tg.x, tg.y, 22, '#ffe0c8', 10);
+    }
+    const res = m.takeDamage(d.damage * tip * rand(0.92, 1.08) * this.useEmpower(), {
       x: tg.x, y: tg.y, part: tg.part,
       stagger: d.stagger, staggerMult: d.staggerMult, big: d.big, by: this,
     });
@@ -361,6 +499,7 @@ class Player {
     const boost = res.weak ? 1.3 : 1;
     hitStopOn(d.hitstop * boost, this, m);
     personalFX(this, 'shake', d.shake * boost);
+    FX.spark(tg.x, tg.y, res.weak ? '#ffb070' : d.color, d.big ? 34 : 22);
     FX.burst(tg.x, tg.y, d.color, d.big ? 20 : 9, d.big ? 340 : 240, d.big ? 4 : 3, 0.35);
     FX.burst(tg.x, tg.y, res.tough ? '#c9d1d9' : '#c0392b', d.big ? 10 : 4, 180, 4, 0.5);
     if (d.kind === 'pound') FX.ring(this.x, this.y, d.range * 0.8, '#c9a97a', 24);
@@ -372,12 +511,20 @@ class Player {
   updateProjectiles(dt, m) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const a = this.projectiles[i];
+      if (a.kind) {
+        if (PROJ_KINDS[a.kind].update(this, a, dt, m)) this.projectiles.splice(this.projectiles.indexOf(a), 1);
+        continue;
+      }
       a.x += a.vx * dt;
       a.y += a.vy * dt;
       a.traveled += Math.hypot(a.vx, a.vy) * dt;
       let remove = a.traveled > BOW_MAX;
       if (a.x < ARENA.wall || a.x > ARENA.w - ARENA.wall || a.y < ARENA.wall || a.y > ARENA.h - ARENA.wall) {
         FX.burst(a.x, a.y, '#b8a27a', 4, 100, 2, 0.25);
+        remove = true;
+      }
+      if (!remove && Arena.hitProps(a.x, a.y, 4, this)) {
+        FX.burst(a.x, a.y, '#e8f8ff', 6, 120, 2, 0.3);
         remove = true;
       }
       const rock = remove ? null : Arena.blockProjectile(a.x, a.y, 3);
@@ -392,11 +539,12 @@ class Player {
           const dm = a.traveled < BOW_CRIT_MIN ? 0.8
             : a.traveled <= BOW_CRIT_MAX ? 1.2
               : lerp(1.0, 0.7, (a.traveled - BOW_CRIT_MAX) / (BOW_MAX - BOW_CRIT_MAX));
-          const res = m.takeDamage(a.dmg * dm * rand(0.95, 1.05), {
+          const res = m.takeDamage(a.dmg * dm * rand(0.95, 1.05) * this.useEmpower(), {
             x: a.x, y: a.y, part: tg.part, big: a.lvl >= 2 && dm > 1, by: this,
           });
           hitStopOn(a.lvl >= 2 ? 0.045 : 0.025, m);
           personalFX(this, 'shake', 0.06 + 0.04 * a.lvl);
+          FX.spark(a.x, a.y, '#ffe9b0', a.lvl >= 2 ? 20 : 14);
           FX.burst(a.x, a.y, '#ffe9b0', 6, 200, 2.5, 0.3);
           Sound.play('arrowHit');
           if (res && res.weak) Sound.play('crit');
@@ -415,6 +563,10 @@ class Player {
     if (!this.alive || this.invuln > 0) return 'none';
 
     if (this.isIframe()) {
+      if (!this.perfectDone && h.src && this.t <= PERFECT_WINDOW) {
+        this.perfectDodge();
+        return 'dodged';
+      }
       if (this.msgCd <= 0) {
         FX.number(this.x, this.y - 32, 'Ausgewichen!', '#cfd8e3', 16);
         this.msgCd = 0.5;
@@ -432,13 +584,14 @@ class Player {
       const m = Game.monster;
       const T = m ? m.type : null;
       const rage = m && m.enraged;
-      if (h.counterable !== false && this.blockT <= this.parryWindow() && h.src) {
+      const G = WEAPON_GUARD[this.weaponKey] || {};
+      if (G.counter !== false && h.counterable !== false && this.blockT <= this.parryWindow() && h.src) {
         this.doCounter(h.src);
         return 'countered';
       }
-      const cost = h.damage * (T ? T.guardCost : 1) * (rage ? 1.3 : 1);
+      const cost = h.damage * (T ? T.guardCost : 1) * (rage ? 1.3 : 1) * (G.cost || 1);
       if (this.st >= cost) {
-        const chip = Math.max(1, Math.round(h.damage * ((T ? T.chip : 0.05) + (rage ? 0.08 : 0))));
+        const chip = Math.max(1, Math.round(h.damage * ((T ? T.chip : 0.05) + (rage ? 0.08 : 0)) * (G.chip || 1)));
         this.st -= cost;
         this.stDelay = 0.75;
         this.blockFlash = 0.15;
@@ -474,6 +627,7 @@ class Player {
     this.push(h.x, h.y, h.kb);
     this.hurtFlash = 0.2;
     FX.number(this.x, this.y - 24, dmg, '#ff5a4a', 26);
+    FX.spark(this.x, this.y, '#ff6b5a', 26);
     FX.burst(this.x, this.y, '#ff6b5a', 12, 260, 3, 0.4);
     hitStopOn(0.08, this);
     personalFX(this, 'shake', 0.5);
@@ -481,7 +635,6 @@ class Player {
     Sound.play('hurt');
     if (this.hp <= 0) {
       this.setState('dead');
-      this.stats.faints++;
       hitStopOn(0.25, this);
       personalFX(this, 'shake', 0.6);
       if (Game.mp) Game.onFaint(this);
@@ -490,6 +643,7 @@ class Player {
     this.setState('hitstun');
     this.stunDur = stun;
     this.invuln = 0.7;
+    if (h.poison) this.addPoison(h.poison, true);
   }
 
   doCounter(m) {
@@ -532,50 +686,104 @@ class Player {
     if (dodge && this.isIframe()) alpha = 0.65;
     if (this.state === 'dead') alpha = 0.55;
     ctx.globalAlpha = alpha;
-    ctx.translate(this.x, this.y);
 
-    const armor = this.hurtFlash > 0 ? '#d0645a' : '#4b6b78';
-    if (dodge) {
-      // Zusammengerollt: Umhang umschließt den Körper
-      ctx.rotate(this.dodgeDir);
-      ctx.scale(1.15, 0.85);
-      ctx.fillStyle = this.colors.cape;
-      fillCircle(ctx, 0, 0, r * 1.05);
-      ctx.fillStyle = armor;
-      fillCircle(ctx, r * 0.15, 0, r * 0.6);
-      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.85, this.t * 30, this.t * 30 + 3);
-      ctx.stroke();
-    } else {
+    const armor = this.hurtFlash > 0 ? '#d0645a' : this.poison > 0 ? '#5f8a4a' : '#4b6b78';
+    // Körper schattiert und mit Kontur; die Waffe darüber ohne Zwischenfläche
+    drawShaded(ctx, this.x, this.y, 110, r * 1.2, (c) => {
+      if (dodge) {
+        // Zusammengerollt: Umhang umschließt den Körper
+        c.rotate(this.dodgeDir);
+        c.scale(1.15, 0.85);
+        const g = c.createRadialGradient(-r * 0.3, -r * 0.3, 2, 0, 0, r * 1.1);
+        g.addColorStop(0, shade(this.colors.cape, 40));
+        g.addColorStop(1, this.colors.edge);
+        c.fillStyle = g;
+        fillCircle(c, 0, 0, r * 1.05);
+        c.fillStyle = armor;
+        fillCircle(c, r * 0.15, 0, r * 0.6);
+        c.strokeStyle = 'rgba(255,255,255,0.45)';
+        c.lineWidth = 2;
+        c.beginPath();
+        c.arc(0, 0, r * 0.85, this.t * 30, this.t * 30 + 3);
+        c.stroke();
+      } else {
+        c.rotate(this.facing);
+        if (this.state === 'dead') c.scale(1.1, 0.6);
+        this.drawBody(c, armor);
+      }
+    }, { w: 1.6, slot: 'p', light: 0.22, shadow: 0.3 });
+    if (!dodge && this.state !== 'dead') {
+      ctx.translate(this.x, this.y);
       ctx.rotate(this.facing);
-      if (this.state === 'dead') ctx.scale(1.1, 0.6);
-      this.drawBody(ctx, armor);
-      if (this.state !== 'dead') this.weapon.draw(ctx, this);
+      this.weapon.draw(ctx, this);
     }
     ctx.restore();
 
+    // am Boden: Countdown-Ring und Fortschritt der Wiederbelebung
+    if (this.state === 'dead' && this.downT > 0) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, r + 14, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,120,100,0.8)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, r + 14, -Math.PI / 2, -Math.PI / 2 + TAU * (this.downT / DOWN_TIME));
+      ctx.stroke();
+      if (this.reviveT > 0) {
+        ctx.strokeStyle = '#9fffb0';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, r + 14, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, this.reviveT / REVIVE_TIME));
+        ctx.stroke();
+      }
+    }
+
+    if (this.poison > 0 && this.state !== 'dead') {
+      // giftgrüne Bläschen über dem Kopf
+      ctx.fillStyle = '#9be05a';
+      for (let i = 0; i < 3; i++) {
+        const k = (this.anim * 1.2 + i / 3) % 1;
+        ctx.globalAlpha = 1 - k;
+        fillCircle(ctx, this.x - 8 + i * 8, this.y - r - 6 - k * 16, 2.5 + k * 1.5);
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (this.empower > 0) {
+      ctx.strokeStyle = `rgba(150,235,255,${0.35 + 0.25 * Math.sin(this.anim * 14)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, r + 8, 0, TAU);
+      ctx.stroke();
+    }
     this.drawSlash(ctx);
     if (this.state === 'charge' && this.weapon.drawCharge) this.weapon.drawCharge(ctx, this);
   }
 
-  // Jäger von oben: Füße, Umhang, Rüstung mit Schulterplatten, Helm mit Busch
+  // Jäger von oben: Stiefel, Umhang mit Falten, Brustpanzer mit Gurt, Schulterplatten, Helm mit Federbusch
   drawBody(ctx, armor) {
     const r = this.r;
+    const C = this.colors;
     const stride = Math.sin(this.walk) * 7 * Math.min(1, this.moveAmt);
 
-    ctx.fillStyle = '#3a2a1e';
-    ctx.beginPath();
-    ctx.ellipse(stride, -r * 0.42, 6, 4.5, 0, 0, TAU);
-    ctx.ellipse(-stride, r * 0.42, 6, 4.5, 0, 0, TAU);
-    ctx.fill();
+    // Stiefel
+    for (const [sx, sy] of [[stride, -r * 0.42], [-stride, r * 0.42]]) {
+      ctx.fillStyle = '#2e2118';
+      fillEllipse(ctx, sx, sy, 6.5, 4.8);
+      ctx.fillStyle = '#5a4230';
+      fillEllipse(ctx, sx + 2.5, sy - 1, 3, 2.2);
+    }
 
+    // Umhang: weht hinterher, mit Faltenwurf
     const sway = Math.sin(this.anim * 3) * 2 + this.moveAmt * 7;
     const flap = Math.sin(this.anim * 6) * 3 * (0.3 + this.moveAmt);
-    ctx.fillStyle = this.colors.cape;
-    ctx.strokeStyle = this.colors.edge;
-    ctx.lineWidth = 2;
+    const cg = ctx.createLinearGradient(0, 0, -r * 1.4 - sway, 0);
+    cg.addColorStop(0, shade(C.cape, 30));
+    cg.addColorStop(1, C.edge);
+    ctx.fillStyle = cg;
+    ctx.strokeStyle = C.edge;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(-2, -r * 0.85);
     ctx.quadraticCurveTo(-r * 1.15 - sway, -r * 1.0, -r * 1.35 - sway, flap);
@@ -583,38 +791,78 @@ class Player {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+    ctx.lineWidth = 1.5;
+    for (const f of [-0.45, 0, 0.45]) {
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.3, f * r * 0.8);
+      ctx.quadraticCurveTo(-r * 0.8 - sway * 0.5, f * r * 0.9, -r * 1.2 - sway, f * r * 0.7 + flap * 0.6);
+      ctx.stroke();
+    }
 
-    ctx.fillStyle = armor;
-    ctx.strokeStyle = '#24353d';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r * 0.7, r * 0.95, 0, 0, TAU);
-    ctx.fill();
+    // Brustpanzer
+    const ag = ctx.createRadialGradient(r * 0.15, -r * 0.3, 1, 0, 0, r);
+    ag.addColorStop(0, shade(armor, 45));
+    ag.addColorStop(0.6, armor);
+    ag.addColorStop(1, shade(armor, -40));
+    ctx.fillStyle = ag;
+    ctx.strokeStyle = '#1e2e35';
+    ctx.lineWidth = 2;
+    fillEllipse(ctx, 0, 0, r * 0.7, r * 0.95);
     ctx.stroke();
+    // Ledergurt quer über die Brust
+    ctx.strokeStyle = '#5a3d22';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.45, -r * 0.65);
+    ctx.lineTo(r * 0.4, r * 0.7);
+    ctx.stroke();
+    ctx.fillStyle = '#d8b25a';
+    fillCircle(ctx, -r * 0.02, 0, 2.2);
 
-    ctx.fillStyle = '#8fa3ad';
+    // Schulterplatten mit Nieten
     for (const s of [-1, 1]) {
+      const sg = ctx.createRadialGradient(-r * 0.1, s * r * 0.7 - r * 0.12, 1, -1, s * r * 0.78, r * 0.4);
+      sg.addColorStop(0, '#dfe8ee');
+      sg.addColorStop(0.5, '#8fa3ad');
+      sg.addColorStop(1, '#4e5e66');
+      ctx.fillStyle = sg;
+      ctx.strokeStyle = '#2e3a40';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(-1, s * r * 0.78, r * 0.36, 0, TAU);
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = '#e8d8a8';
+      fillCircle(ctx, -1 + r * 0.16, s * r * 0.78, 1.4);
+      fillCircle(ctx, -1 - r * 0.16, s * r * 0.78, 1.4);
     }
 
-    ctx.fillStyle = '#b7bdc0';
-    ctx.strokeStyle = '#555d61';
-    ctx.lineWidth = 2;
+    // Helm
+    const hg = ctx.createRadialGradient(r * 0.02, -r * 0.18, 1, r * 0.12, 0, r * 0.55);
+    hg.addColorStop(0, '#f4f6f7');
+    hg.addColorStop(0.45, '#b7bdc0');
+    hg.addColorStop(1, '#5e666a');
+    ctx.fillStyle = hg;
+    ctx.strokeStyle = '#3e4548';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.arc(r * 0.12, 0, r * 0.5, 0, TAU);
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = this.colors.crest;
-    ctx.lineWidth = 4;
+    // Federbusch: mehrere Federstriche, wippt beim Laufen
+    const bob = Math.sin(this.walk * 2) * 1.5 * Math.min(1, this.moveAmt);
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.5, 0);
-    ctx.lineTo(r * 0.28, 0);
-    ctx.stroke();
-    ctx.strokeStyle = '#2b2f33';
+    for (let i = 0; i < 4; i++) {
+      ctx.strokeStyle = i % 2 ? C.crest : shade(C.crest, 35);
+      ctx.lineWidth = 3.2 - i * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(r * 0.3, (i - 1.5) * 0.8);
+      ctx.quadraticCurveTo(-r * 0.2, (i - 1.5) * 1.6 + bob, -r * (0.62 + i * 0.05), (i - 1.5) * 2.4 + bob * 1.5);
+      ctx.stroke();
+    }
+    // Sehschlitz
+    ctx.strokeStyle = '#1c2023';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(r * 0.12, 0, r * 0.4, -0.6, 0.6);
@@ -622,8 +870,17 @@ class Player {
     ctx.lineCap = 'butt';
   }
 
+  // Bodenobjekte (Runen, Pfeilhagel-Zielkreis) – unter den Figuren
+  drawGroundProjectiles(ctx) {
+    for (const a of this.projectiles) if (a.ground) PROJ_KINDS[a.kind].draw(ctx, this, a);
+  }
+
   drawProjectiles(ctx) {
     for (const a of this.projectiles) {
+      if (a.kind) {
+        if (!a.ground) PROJ_KINDS[a.kind].draw(ctx, this, a);
+        continue;
+      }
       const ang = Math.atan2(a.vy, a.vx);
       ctx.save();
       ctx.translate(a.x, a.y);
@@ -659,7 +916,7 @@ class Player {
 
     ctx.save();
     ctx.translate(this.x, this.y);
-    ctx.globalAlpha = 0.5 * fade;
+    ctx.globalAlpha = fade;
     ctx.fillStyle = d.color;
     ctx.strokeStyle = d.color;
 
@@ -673,21 +930,46 @@ class Player {
       }
       const start = a.angle - (sweep * d.arc) / 2;
       const end = start + sweep * d.arc * p;
+      const inner = d.range * 0.45;
+      // Schwungband: verläuft von durchsichtig (hinten) zu kräftig (Schneide)
+      ctx.fillStyle = sweepGradient(ctx, start, end, sweep, d.color, 0, 0.55);
       ctx.beginPath();
       ctx.arc(0, 0, d.range, start, end, sweep < 0);
-      ctx.arc(0, 0, d.range * 0.45, end, start, sweep > 0);
+      ctx.arc(0, 0, inner, end, start, sweep > 0);
       ctx.closePath();
       ctx.fill();
+      // helle Schneidkante außen
+      ctx.strokeStyle = sweepGradient(ctx, start, end, sweep, '#ffffff', 0, 0.95);
+      ctx.lineWidth = d.big ? 4 : 2.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, d.range - 2, start, end, sweep < 0);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+      // Spitze des Schwungs leuchtet
+      ctx.fillStyle = hexA('#ffffff', 0.7);
+      fillCircle(ctx, Math.cos(end) * (d.range - 3), Math.sin(end) * (d.range - 3), d.big ? 5 : 3.5);
     } else if (d.kind === 'thrust') {
       ctx.rotate(a.angle);
       const len = this.r + (d.range - this.r) * Math.min(1, prog * 1.6);
+      const g = ctx.createLinearGradient(this.r, 0, len, 0);
+      g.addColorStop(0, hexA(d.color, 0));
+      g.addColorStop(1, hexA(d.color, 0.6));
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.moveTo(this.r, -9);
+      ctx.moveTo(this.r, -10);
       ctx.lineTo(len, 0);
-      ctx.lineTo(this.r, 9);
+      ctx.lineTo(this.r, 10);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = hexA('#ffffff', 0.85);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(len * 0.55, 0);
+      ctx.lineTo(len, 0);
+      ctx.stroke();
     } else if (d.kind === 'spin') {
+      ctx.globalAlpha = 0.5 * fade;
       const rot = a.t * 26;
       ctx.beginPath();
       ctx.arc(0, 0, d.range, rot, rot + Math.PI * 1.5);
@@ -695,9 +977,11 @@ class Player {
       ctx.closePath();
       ctx.fill();
     } else if (d.kind === 'smash') {
+      ctx.globalAlpha = 0.5 * fade;
       ctx.rotate(a.angle);
       fillCircle(ctx, d.range * 0.75, 0, 12 + 22 * prog);
     } else if (d.kind === 'pound') {
+      ctx.globalAlpha = 0.5 * fade;
       ctx.lineWidth = 8;
       ctx.beginPath();
       ctx.arc(0, 0, d.range * (0.3 + 0.7 * prog), 0, TAU);

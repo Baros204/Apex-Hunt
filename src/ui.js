@@ -48,13 +48,13 @@ function drawStars(ctx, x, y, n, max, color) {
   }
 }
 
-const DIFF_COLORS = ['#ffffff', '#8fd36a', '#f0b23c', '#ff5a3a'];
 
 const UI = {
   trailP: 1,
   trailM: 1,
   weaponIndex: 0,
   monsterIndex: 0,
+  arenaIndex: 0,
   cards: [],
   previews: {},
   titleIndex: 0,
@@ -80,7 +80,7 @@ const UI = {
   },
 
   hitTest(mx, my) {
-    return this.cards.findIndex((c) => mx >= c.x && mx <= c.x + c.w && my >= c.y && my <= c.y + c.h);
+    return this.cards.findIndex((c) => c && mx >= c.x && mx <= c.x + c.w && my >= c.y && my <= c.y + c.h);
   },
 
   // ---------------- Kampf-HUD ----------------
@@ -94,7 +94,7 @@ const UI = {
     const title = game.mp ? `${p.name} · ${p.weapon.name}` : p.weapon.name;
     drawText(ctx, title, 28, 32, { size: 16, weight: 'bold', color: game.mp ? p.colors.ui : p.weapon.color });
     drawText(ctx, `${Math.ceil(p.hp)} / ${p.maxHp}`, 342, 32, { size: 14, align: 'right', color: '#e8dcd0' });
-    drawBar(ctx, 28, 46, 314, 18, p.hp / p.maxHp, this.trailP, '#d9463a', '#f3d6a0');
+    drawBar(ctx, 28, 46, 314, 18, p.hp / p.maxHp, this.trailP, p.poison > 0 ? '#6fae3a' : '#d9463a', '#f3d6a0');
     const lowSt = p.st < p.weapon.dodgeCost;
     const stColor = lowSt ? (Math.floor(game.realTime * 6) % 2 ? '#8a7a30' : '#c9a83a') : '#e8c547';
     drawBar(ctx, 28, 74, 314, 10, p.st / p.maxSt, 0, stColor, '#000');
@@ -108,8 +108,6 @@ const UI = {
     const bx = (W - bw) / 2;
     const by = H - 52;
     drawText(ctx, m.name, bx, by - 16, { size: 20, weight: 'bold', color: '#f0e2c8', stroke: 'rgba(0,0,0,0.8)' });
-    ctx.font = `bold 20px ${FONT}`;
-    drawStars(ctx, bx + ctx.measureText(m.name).width + 22, by - 16, T.difficulty, 3, DIFF_COLORS[T.difficulty]);
     if (m.enraged && m.alive) {
       ctx.globalAlpha = 0.6 + Math.sin(game.realTime * 8) * 0.4;
       drawText(ctx, 'WÜTEND', bx + bw, by - 16, { size: 18, weight: 'bold', align: 'right', color: '#ff4a2a', stroke: 'rgba(0,0,0,0.8)' });
@@ -118,22 +116,51 @@ const UI = {
     drawBar(ctx, bx, by, bw, 16, m.hp / m.maxHp, this.trailM, m.enraged ? '#e0452c' : '#b5602d', '#f3d6a0');
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.fillRect(bx + bw / 2 - 1, by - 3, 2, 22);
-    drawText(ctx, T.weakText, W / 2, by + 30, { size: 13, align: 'center', color: '#ffc890', stroke: 'rgba(0,0,0,0.7)', strokeWidth: 3 });
+    this.drawBreaks(ctx, m, bx + bw, by + 30);
 
     // Steuerungshinweise + Zeit oben rechts
-    p.weapon.hint.forEach((line, i) => {
+    const hints = p.weapon.hint.concat([`In der Rolle Angriff: ${p.weapon.rollName}`]);
+    // dunkle Unterlage, damit die Hinweise auch auf hellem Boden (Schnee) lesbar sind
+    ctx.font = `14px ${FONT}`;
+    const hw = Math.max(...hints.map((l) => ctx.measureText(l).width)) + 28;
+    const bgx = W - hw - 6;
+    const hg = ctx.createLinearGradient(bgx, 0, W, 0);
+    hg.addColorStop(0, 'rgba(15,10,6,0)');
+    hg.addColorStop(0.25, 'rgba(15,10,6,0.45)');
+    hg.addColorStop(1, 'rgba(15,10,6,0.55)');
+    ctx.fillStyle = hg;
+    ctx.fillRect(bgx, 10, W - bgx, 16 + (hints.length + 1) * 20);
+    hints.forEach((line, i) => {
       drawText(ctx, line, W - 18, 26 + i * 20, { size: 14, align: 'right', color: 'rgba(240,230,210,0.85)', stroke: 'rgba(0,0,0,0.6)', strokeWidth: 3 });
     });
     const music = Sound.musicOn ? 'an' : 'aus';
     const sfx = Sound.sfxOn ? 'an' : 'aus';
-    drawText(ctx, `Zeit ${formatTime(game.time)}  ·  Esc: ${game.mp ? 'Menü' : 'Pause'}  ·  N: Musik ${music}  ·  B: Effekte ${sfx}`, W - 18, 70,
+    drawText(ctx, `Zeit ${formatTime(game.time)}  ·  Esc: ${game.mp ? 'Menü' : 'Pause'}  ·  N: Musik ${music}  ·  B: Effekte ${sfx}`, W - 18, 30 + hints.length * 20,
       { size: 13, align: 'right', color: 'rgba(240,230,210,0.6)', stroke: 'rgba(0,0,0,0.6)', strokeWidth: 3 });
 
     // Mehrspieler: eigene Ohnmacht
     if (game.mp && !p.alive && game.state === 'fight') {
-      const txt = p.respawnT > 0 ? `Ohnmächtig – Wiedereinstieg in ${Math.ceil(p.respawnT)} s` : 'Ohnmächtig';
+      const txt = p.downT > 0 ? `Am Boden – Mitspieler können dir aufhelfen (${Math.ceil(p.downT)} s)`
+        : p.respawnT > 0 ? `Ohnmächtig – Wiedereinstieg in ${Math.ceil(p.respawnT)} s` : 'Ohnmächtig';
       drawText(ctx, txt, W / 2, H / 2 + 60, { size: 26, weight: 'bold', align: 'center', color: '#ffb0a0', stroke: '#000', strokeWidth: 5 });
     }
+  },
+
+  // Bruchteile rechtsbündig: was zerbrechen kann – zerbrochen = grün mit Haken (ohne Fortschritt)
+  drawBreaks(ctx, m, right, y) {
+    const breaks = m.type.breaks || [];
+    if (!breaks.length) return;
+    let x = right;
+    for (let i = breaks.length - 1; i >= 0; i--) {
+      const b = breaks[i];
+      const done = !!m.broken[b.key];
+      const label = done ? '✓ ' + b.name : b.name;
+      ctx.font = `bold 13px ${FONT}`;
+      const w = ctx.measureText(label).width;
+      drawText(ctx, label, x, y, { size: 13, weight: 'bold', align: 'right', color: done ? '#8fe08a' : '#cbbba0', stroke: 'rgba(0,0,0,0.7)', strokeWidth: 3 });
+      x -= w + 16;
+    }
+    drawText(ctx, 'Zerbrechbar:', x, y, { size: 13, align: 'right', color: '#8fb8c8', stroke: 'rgba(0,0,0,0.7)', strokeWidth: 3 });
   },
 
   // Mitspieler-Liste und gemeinsame Ohnmachten (Mehrspieler)
@@ -150,7 +177,7 @@ const UI = {
       if (q.alive) {
         drawBar(ctx, 140, y + 10, 112, 9, q.hp / q.maxHp, 0, '#d9463a', '#000');
       } else {
-        const t = q.respawnT > 0 ? `zurück in ${Math.ceil(q.respawnT)} s` : 'K.O.';
+        const t = q.downT > 0 ? `am Boden! ${Math.ceil(q.downT)} s` : q.respawnT > 0 ? `zurück in ${Math.ceil(q.respawnT)} s` : 'K.O.';
         drawText(ctx, t, 252, y + 15, { size: 12, align: 'right', color: '#ff9a8a' });
       }
       y += 36;
@@ -168,9 +195,16 @@ const UI = {
 
   // Namen über den Mitspielern (Weltkoordinaten)
   drawNameTags(ctx, game) {
+    const me = game.player;
     for (const q of game.players) {
-      if (q === game.player) continue;
+      if (q === me) continue;
       drawText(ctx, q.name, q.x, q.y - 36, { size: 13, weight: 'bold', align: 'center', color: q.colors.ui, stroke: 'rgba(0,0,0,0.8)', strokeWidth: 3 });
+      // Hinweis zum Aufhelfen, wenn man nah genug dran ist
+      if (q.state === 'dead' && q.downT > 0 && me.alive) {
+        const near = dist(q.x, q.y, me.x, me.y) <= REVIVE_RANGE;
+        drawText(ctx, near ? 'E halten: aufhelfen' : 'Hilf mir auf!', q.x, q.y - 54,
+          { size: 14, weight: 'bold', align: 'center', color: near ? '#9fffb0' : '#ffb0a0', stroke: 'rgba(0,0,0,0.85)', strokeWidth: 3 });
+      }
     }
   },
 
@@ -204,45 +238,70 @@ const UI = {
   // ---------------- Schritt 1: Waffenauswahl ----------------
   drawWeaponSelect(ctx, game) {
     this.drawBackground(ctx, game);
-    drawText(ctx, 'Schritt 1 von 2: Wähle deine Waffe', W / 2, 124, { size: 20, align: 'center', color: '#d8c8b0' });
+    drawText(ctx, 'Schritt 1 von 3: Wähle deine Waffe', W / 2, 124, { size: 20, align: 'center', color: '#d8c8b0' });
 
-    const cw = 228, ch = 368, gap = 12;
-    const x0 = (W - (cw * 5 + gap * 4)) / 2;
-    const y0 = 158;
+    // Kachelreihe
+    const n = WEAPON_ORDER.length;
+    const gap = 10;
+    const tw = Math.min(170, (W - 100 - gap * (n - 1)) / n);
+    const th = 138;
+    const x0 = (W - (tw * n + gap * (n - 1))) / 2;
+    const y0 = 146;
     this.cards = [];
     WEAPON_ORDER.forEach((key, i) => {
       const w = WEAPONS[key];
-      const x = x0 + i * (cw + gap);
+      const x = x0 + i * (tw + gap);
       const sel = this.weaponIndex === i;
-      this.cards.push({ x, y: y0, w: cw, h: ch });
-      this.drawCard(ctx, x, y0, cw, ch, sel, w.color);
-
-      drawText(ctx, `[${i + 1}]`, x + 14, y0 + 22, { size: 14, color: '#a08c70' });
-      this.drawWeaponIcon(ctx, key, x + cw / 2, y0 + 72, sel ? game.realTime : 0);
-      drawText(ctx, w.name, x + cw / 2, y0 + 130, { size: 22, weight: 'bold', align: 'center', color: w.color });
-      drawText(ctx, w.tagline, x + cw / 2, y0 + 156, { size: 13, align: 'center', color: '#cbbba0' });
-
-      let sy = y0 + 188;
-      for (const [label, val] of Object.entries(w.stats)) {
-        drawText(ctx, label, x + 16, sy, { size: 13, color: '#bfae92' });
-        for (let k = 0; k < 3; k++) {
-          ctx.fillStyle = k < val ? w.color : 'rgba(255,255,255,0.12)';
-          ctx.fillRect(x + 104 + k * 37, sy - 4, 31, 8);
-        }
-        sy += 21;
-      }
-      sy += 12;
-      for (const line of w.info) {
-        drawText(ctx, '• ' + line, x + 14, sy, { size: 13, color: '#e8dccb' });
-        sy += 20;
-      }
+      this.cards.push({ x, y: y0, w: tw, h: th });
+      this.drawCard(ctx, x, y0, tw, th, sel, w.color);
+      drawText(ctx, `[${i + 1}]`, x + 10, y0 + 18, { size: 12, color: '#a08c70' });
+      if (key === 'bow' || key === 'staff') drawText(ctx, 'Fernkampf', x + tw - 10, y0 + 18, { size: 11, align: 'right', color: '#8fc8a0' });
+      ctx.save();
+      ctx.translate(x + tw / 2, y0 + 64);
+      ctx.scale(0.72, 0.72);
+      this.drawWeaponIcon(ctx, key, 0, 0, sel ? game.realTime : 0);
+      ctx.restore();
+      drawText(ctx, w.name, x + tw / 2, y0 + th - 16, { size: 16, weight: sel ? 'bold' : 'normal', align: 'center', color: sel ? w.color : '#d8c8b0' });
     });
 
-    drawText(ctx, 'Klicken oder 1–5 drücken  ·  A / D + Enter  ·  Esc: zurück', W / 2, y0 + ch + 34, { size: 17, align: 'center', color: '#f3d6a0' });
-    drawText(ctx, 'WASD bewegen  ·  Maus zielen  ·  Linke/rechte Maustaste (oder J/K)  ·  Leertaste/Shift ausweichen  ·  Esc Pause  ·  N Musik  ·  B Effekte',
-      W / 2, y0 + ch + 64, { size: 13, align: 'center', color: '#9c8b74' });
-  },
+    // Detailfeld der gewählten Waffe
+    const key = WEAPON_ORDER[clamp(this.weaponIndex, 0, n - 1)];
+    const w = WEAPONS[key];
+    const px = x0, pw = tw * n + gap * (n - 1), py = y0 + th + 16, ph = 262;
+    this.drawCard(ctx, px, py, pw, ph, false, w.color);
+    ctx.save();
+    ctx.translate(px + 120, py + 100);
+    ctx.scale(1.25, 1.25);
+    this.drawWeaponIcon(ctx, key, 0, 0, game.realTime);
+    ctx.restore();
+    drawText(ctx, w.name, px + 120, py + 196, { size: 26, weight: 'bold', align: 'center', color: w.color });
+    drawText(ctx, w.tagline, px + 120, py + 224, { size: 14, align: 'center', color: '#cbbba0' });
 
+    let sy = py + 40;
+    const sx = px + 260;
+    drawText(ctx, 'Werte', sx, sy - 14, { size: 13, color: '#a08c70' });
+    for (const [label, val] of Object.entries(w.stats)) {
+      drawText(ctx, label, sx, sy + 12, { size: 14, color: '#bfae92' });
+      for (let k = 0; k < 3; k++) {
+        ctx.fillStyle = k < val ? w.color : 'rgba(255,255,255,0.12)';
+        ctx.fillRect(sx + 96 + k * 40, sy + 8, 34, 9);
+      }
+      sy += 30;
+    }
+    drawText(ctx, `Ausweichen: ${w.dodgeCost} Ausdauer`, sx, sy + 22, { size: 13, color: '#9c8b74' });
+
+    const ix = px + 540;
+    drawText(ctx, 'Aktionen', ix, py + 26, { size: 13, color: '#a08c70' });
+    w.info.forEach((line, i) => drawText(ctx, '• ' + line, ix, py + 54 + i * 27, { size: 15, color: '#e8dccb' }));
+    drawText(ctx, `• In der Rolle Angriff: ${w.rollName}`, ix, py + 54 + w.info.length * 27, { size: 15, color: '#8fd8ef' });
+
+    const by = py + ph + 30;
+    drawText(ctx, `Klicken oder 1–${n} drücken  ·  A / D + Enter  ·  Esc: zurück`, W / 2, by, { size: 17, align: 'center', color: '#f3d6a0' });
+    drawText(ctx, 'WASD bewegen  ·  Maus zielen  ·  Linke/rechte Maustaste (oder J/K)  ·  Leertaste/Shift ausweichen  ·  E Arena-Objekt  ·  Esc Pause',
+      W / 2, by + 28, { size: 13, align: 'center', color: '#9c8b74' });
+    drawText(ctx, 'Tipp: Erst im letzten Moment ausweichen = PERFEKT (Ausdauer + Schadensbonus)  ·  Angriff während der Rolle = Rollangriff',
+      W / 2, by + 52, { size: 13, align: 'center', color: '#8fd8ef' });
+  },
   drawWeaponIcon(ctx, key, cx, cy, t) {
     ctx.save();
     ctx.translate(cx, cy);
@@ -317,6 +376,51 @@ const UI = {
       ctx.lineTo(38, 6);
       ctx.closePath();
       ctx.fill();
+    } else if (key === 'staff') {
+      ctx.rotate(-Math.PI / 4);
+      ctx.strokeStyle = '#4a3324';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-52, 0);
+      ctx.lineTo(34, 0);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = '#c9a25a';
+      ctx.lineWidth = 3;
+      for (const x of [-30, 20]) {
+        ctx.beginPath();
+        ctx.moveTo(x, -5);
+        ctx.lineTo(x, 5);
+        ctx.stroke();
+      }
+      const gl = 0.35 + 0.2 * Math.sin(t * 5);
+      ctx.fillStyle = `rgba(181,140,255,${gl})`;
+      fillCircle(ctx, 46, 0, 22);
+      ctx.fillStyle = '#c9a8ff';
+      ctx.beginPath();
+      ctx.moveTo(32, 0);
+      ctx.lineTo(46, -13);
+      ctx.lineTo(62, 0);
+      ctx.lineTo(46, 13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#6d4fb0';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#f6f0ff';
+      fillCircle(ctx, 44, -3, 3);
+    } else if (key === 'chain') {
+      ctx.rotate(-0.3);
+      drawChainLine(ctx, -46, 26, 30, -18, 0.18);
+      ctx.fillStyle = '#5a3d22';
+      ctx.fillRect(-58, 20, 16, 10);
+      ctx.save();
+      ctx.translate(30, -18);
+      ctx.rotate(-0.6);
+      ctx.scale(2.2, 2.2);
+      chainBladeShape(ctx, '#dfe6ee');
+      ctx.restore();
     }
     ctx.restore();
   },
@@ -325,63 +429,140 @@ const UI = {
   drawMonsterSelect(ctx, game) {
     this.drawBackground(ctx, game);
     const wName = WEAPONS[game.weaponKey].name;
-    drawText(ctx, `Schritt 2 von 2: Wähle deinen Gegner  (Waffe: ${wName})`, W / 2, 124, { size: 20, align: 'center', color: '#d8c8b0' });
+    drawText(ctx, `Schritt 2 von 3: Wähle deinen Gegner  (Waffe: ${wName})`, W / 2, 124, { size: 20, align: 'center', color: '#d8c8b0' });
 
-    const cw = 380, ch = 400, gap = 24;
-    const x0 = (W - (cw * 3 + gap * 2)) / 2;
-    const y0 = 158;
+    // Liste links (scrollt, sobald mehr Monster da sind, als hineinpassen)
+    const lx = 56, ly = 152, lw = 380, ih = 74, gap = 8, visible = 5;
+    const n = MONSTER_ORDER.length;
+    const sel = this.monsterIndex;
+    const first = clamp(sel - Math.floor(visible / 2), 0, Math.max(0, n - visible));
     this.cards = [];
-    MONSTER_ORDER.forEach((key, i) => {
-      const T = MONSTER_TYPES[key];
-      const x = x0 + i * (cw + gap);
-      const sel = this.monsterIndex === i;
-      const col = DIFF_COLORS[T.difficulty];
-      this.cards.push({ x, y: y0, w: cw, h: ch });
-      this.drawCard(ctx, x, y0, cw, ch, sel, col);
+    for (let i = first; i < Math.min(n, first + visible); i++) {
+      const T = MONSTER_TYPES[MONSTER_ORDER[i]];
+      const D = diffInfo(T);
+      const y = ly + (i - first) * (ih + gap);
+      const on = i === sel;
+      this.cards[i] = { x: lx, y, w: lw, h: ih };
+      this.drawCard(ctx, lx, y, lw, ih, on, D.color);
+      drawText(ctx, `[${i + 1}]`, lx + 14, y + 22, { size: 13, color: '#a08c70' });
+      drawText(ctx, T.name, lx + 52, y + 34, { size: 26, weight: 'bold', color: on ? '#f3d6a0' : '#d8c8b0' });
+      drawStars(ctx, lx + 60, y + 56, T.difficulty, DIFF_MAX, D.color);
+      drawText(ctx, D.name, lx + lw - 18, y + 34, { size: 15, weight: 'bold', align: 'right', color: D.color });
+      if (T.phases) drawText(ctx, 'Endgegner', lx + lw - 18, y + 58, { size: 12, align: 'right', color: '#d9a0ff' });
+    }
+    if (first > 0) drawText(ctx, '▲', lx + lw / 2, ly - 8, { size: 14, align: 'center', color: '#a08c70' });
+    if (first + visible < n) drawText(ctx, '▼', lx + lw / 2, ly + visible * (ih + gap) + 6, { size: 14, align: 'center', color: '#a08c70' });
 
-      // Vorschau
-      ctx.save();
-      roundRectPath(ctx, x + 4, y0 + 4, cw - 8, 190, 10);
-      ctx.clip();
-      ctx.fillStyle = 'rgba(0,0,0,0.25)';
-      ctx.fillRect(x, y0, cw, 200);
-      this.drawPreview(ctx, key, x + cw / 2 + 30, y0 + 105, sel, game);
-      ctx.restore();
+    // Details rechts
+    const T = MONSTER_TYPES[MONSTER_ORDER[sel]];
+    const D = diffInfo(T);
+    const px = lx + lw + 24, py = ly, pw = W - px - 56, ph = visible * (ih + gap) - gap;
+    this.drawCard(ctx, px, py, pw, ph, true, D.color);
+    ctx.save();
+    roundRectPath(ctx, px + 4, py + 4, pw - 8, 200, 10);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(px, py, pw, 210);
+    this.drawPreview(ctx, MONSTER_ORDER[sel], px + pw / 2 + 40, py + 104, true, game, Math.min(1.25, 52 / T.r));
+    ctx.restore();
 
-      drawText(ctx, `[${i + 1}]`, x + 14, y0 + 22, { size: 14, color: '#a08c70' });
-      drawText(ctx, T.name, x + 24, y0 + 228, { size: 30, weight: 'bold', color: '#f3d6a0' });
-      drawStars(ctx, x + cw - 72, y0 + 228, T.difficulty, 3, col);
-      drawText(ctx, T.diffName, x + cw - 24, y0 + 252, { size: 14, weight: 'bold', align: 'right', color: col });
-      let sy = y0 + 280;
-      for (const line of T.desc) {
-        drawText(ctx, line, x + 24, sy, { size: 15, color: '#e8dccb' });
-        sy += 22;
-      }
-      drawText(ctx, T.special, x + 24, y0 + ch - 52, { size: 13, color: '#d9a0ff' });
-      drawText(ctx, T.weakText, x + 24, y0 + ch - 28, { size: 14, weight: 'bold', color: '#ffb070' });
-    });
+    drawText(ctx, T.name, px + 24, py + 244, { size: 34, weight: 'bold', color: '#f3d6a0' });
+    drawStars(ctx, px + pw - 24 - (DIFF_MAX - 1) * 20, py + 232, T.difficulty, DIFF_MAX, D.color);
+    drawText(ctx, D.name, px + pw - 24, py + 258, { size: 15, weight: 'bold', align: 'right', color: D.color });
+    let sy = py + 280;
+    drawText(ctx, T.desc.join(' '), px + 24, sy, { size: 15, color: '#e8dccb' });
+    sy += 28;
+    drawText(ctx, T.special, px + 24, sy, { size: 14, color: '#d9a0ff' });
+    sy += 24;
+    drawText(ctx, T.weakText, px + 24, sy, { size: 14, weight: 'bold', color: '#ffb070' });
+    sy += 24;
+    if (T.breaks) {
+      drawText(ctx, 'Zerbrechbar: ' + T.breaks.map((b) => b.name).join(', '), px + 24, sy, { size: 14, color: '#8fe0ff' });
+      sy += 24;
+    }
+    if (T.phasesText) drawText(ctx, T.phasesText, px + 24, sy, { size: 14, color: '#ff8ac8' });
 
-    drawText(ctx, 'Klicken oder 1–3 drücken  ·  A / D + Enter  ·  Esc: zurück', W / 2, y0 + ch + 36, { size: 17, align: 'center', color: '#f3d6a0' });
+    drawText(ctx, `Klicken oder 1–${Math.min(9, n)} drücken  ·  W / S + Enter  ·  Esc: zurück`, W / 2, ly + ph + 40, { size: 17, align: 'center', color: '#f3d6a0' });
     drawText(ctx, 'Tipp: Treffer auf Schwachstellen machen mehr Schaden – geh dem Monster in den Rücken, aber pass auf Gegenangriffe auf!',
-      W / 2, y0 + ch + 66, { size: 13, align: 'center', color: '#9c8b74' });
+      W / 2, ly + ph + 68, { size: 13, align: 'center', color: '#9c8b74' });
   },
 
-  drawPreview(ctx, key, cx, cy, sel, game) {
+  // ---------------- Schritt 3: Arenawahl ----------------
+  drawArenaSelect(ctx, game) {
+    this.drawBackground(ctx, game);
+    const mName = MONSTER_TYPES[game.monsterKey].name;
+    drawText(ctx, `Schritt 3 von 3: Wähle die Arena  (Gegner: ${mName})`, W / 2, 124, { size: 20, align: 'center', color: '#d8c8b0' });
+    const lx = 56, ly = 152, lw = 380, ih = 74, gap = 8;
+    const keys = ['random', ...ARENA_ORDER];
+    const sel = this.arenaIndex;
+    this.cards = [];
+    keys.forEach((key, i) => {
+      const A = ARENA_TYPES[key];
+      const y = ly + i * (ih + gap);
+      const on = i === sel;
+      const col = A ? A.color : '#e8dcc8';
+      this.cards[i] = { x: lx, y, w: lw, h: ih };
+      this.drawCard(ctx, lx, y, lw, ih, on, col);
+      drawText(ctx, `[${i + 1}]`, lx + 14, y + 22, { size: 13, color: '#a08c70' });
+      drawText(ctx, A ? A.name : 'Zufällig', lx + 52, y + 34, { size: 24, weight: 'bold', color: on ? col : '#d8c8b0' });
+      drawText(ctx, A ? A.hazardText : 'Jeder Kampf in einer anderen Arena', lx + 52, y + 58, { size: 12, color: '#a8957a' });
+    });
+
+    const px = lx + lw + 24, py = ly, pw = W - px - 56, ph = keys.length * (ih + gap) - gap;
+    const A = ARENA_TYPES[keys[sel]];
+    this.drawCard(ctx, px, py, pw, ph, true, A ? A.color : '#e8dcc8');
+    const tx = px + 14, ty = py + 14, tw = pw - 28, th = 230;
+    ctx.save();
+    roundRectPath(ctx, tx, ty, tw, th, 10);
+    ctx.clip();
+    if (A) {
+      const floor = Arena.buildFloor(keys[sel], 777);
+      // Ausschnitt aus der Arenamitte
+      const sw = ARENA.w * 0.62;
+      const sh = (sw * th) / tw;
+      ctx.drawImage(floor, (ARENA.w - sw) / 2, (ARENA.h - sh) / 2, sw, sh, tx, ty, tw, th);
+    } else {
+      ARENA_ORDER.forEach((k, i) => {
+        const floor = Arena.buildFloor(k, 777);
+        const qw = tw / 2, qh = th / 2;
+        ctx.drawImage(floor, ARENA.w * 0.3, ARENA.h * 0.3, ARENA.w * 0.4, ARENA.h * 0.4, tx + (i % 2) * qw, ty + Math.floor(i / 2) * qh, qw, qh);
+      });
+      drawText(ctx, '?', tx + tw / 2, ty + th / 2 + 30, { size: 90, weight: 'bold', align: 'center', color: '#fff2c0', stroke: '#2a1a10', strokeWidth: 8 });
+    }
+    ctx.restore();
+    let sy = ty + th + 42;
+    drawText(ctx, A ? A.name : 'Zufällige Arena', px + 24, sy, { size: 32, weight: 'bold', color: A ? A.color : '#f3d6a0' });
+    sy += 32;
+    drawText(ctx, A ? A.desc : 'Lass dich überraschen – jede Arena hat eigene Gefahren und Hilfsmittel.', px + 24, sy, { size: 15, color: '#e8dccb' });
+    if (A) {
+      sy += 28;
+      drawText(ctx, 'Gefahr: ' + A.hazardText, px + 24, sy, { size: 14, color: '#ff9a7a' });
+      sy += 24;
+      drawText(ctx, 'Hilfe: ' + A.interactText, px + 24, sy, { size: 14, weight: 'bold', color: '#9fe08a' });
+    }
+    drawText(ctx, `Klicken oder 1–${keys.length} drücken  ·  W / S + Enter  ·  Esc: zurück`, W / 2, ly + ph + 40, { size: 17, align: 'center', color: '#f3d6a0' });
+  },
+
+  drawPreview(ctx, key, cx, cy, sel, game, scale = 1) {
     let m = this.previews[key];
     if (!m) {
-      m = this.previews[key] = new Monster(key, cx, cy);
+      m = this.previews[key] = new Monster(key, 0, 0);
       m.facing = Math.PI + Math.sin(game.realTime * 0.7) * 0.5;
       if (m.type.init) m.type.init(m);
       for (let i = 0; i < 60; i++) if (m.type.animate) m.type.animate(m, 1 / 60);
     }
-    m.x = cx;
-    m.y = cy;
+    m.x = 0;
+    m.y = 0;
     m.anim = game.realTime;
     m.facing = Math.PI + Math.sin(game.realTime * 0.7) * 0.5;
     if (sel) m.walk += 1.5;
     if (m.type.animate) for (let i = 0; i < 4; i++) m.type.animate(m, 1 / 60);
     m.resetPose();
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
     m.draw(ctx);
+    ctx.restore();
   },
 
   // ---------------- Overlays ----------------
@@ -413,11 +594,12 @@ const UI = {
     const s = game.player.stats;
     const rows = [
       ['Waffe', game.player.weapon.name],
-      ['Gegner', `${m.name} (${m.type.diffName})`],
+      ['Gegner', `${m.name} (${diffInfo(m.type).name})`],
       ['Kampfzeit', formatTime(game.time)],
       ['Schaden ausgeteilt', String(s.damage)],
       ['Stärkster Treffer', String(s.maxHit)],
       ['Schwachstellen-Treffer', String(s.weakHits)],
+      ['Teile zerbrochen', `${Object.keys(m.broken).length} / ${(m.type.breaks || []).length}`],
       ['Treffer eingesteckt', String(s.hitsTaken)],
       ['Ausweichrollen', String(s.dodges)],
     ];
@@ -435,17 +617,17 @@ const UI = {
 
   drawTeamResults(ctx, game, win) {
     const m = game.monster;
-    drawText(ctx, `${m.type.diffName} · ${game.players.length} Jäger · Kampfzeit ${formatTime(game.time)}`
+    drawText(ctx, `${diffInfo(m.type).name} · ${game.players.length} Jäger · Kampfzeit ${formatTime(game.time)}`
       + (win ? '' : ` · Restleben ${Math.ceil((m.hp / m.maxHp) * 100)} %`), W / 2, 248, { size: 17, align: 'center', color: '#bfae92' });
-    const cols = [['Jäger', 250, 'left'], ['Waffe', 470, 'left'], ['Schaden', 700, 'right'], ['Schwachst.', 820, 'right'],
-      ['Eingesteckt', 950, 'right'], ['Ohnmachten', 1070, 'right']];
+    const cols = [['Jäger', 190, 'left'], ['Waffe', 390, 'left'], ['Schaden', 620, 'right'], ['Schwachst.', 740, 'right'],
+      ['Brüche', 840, 'right'], ['Aufgeholfen', 960, 'right'], ['Eingesteckt', 1070, 'right'], ['Ohnm.', 1150, 'right']];
     let y = 300;
     for (const [label, x, align] of cols) drawText(ctx, label, x, y, { size: 15, weight: 'bold', align, color: '#a08c70' });
     const best = Math.max(...game.players.map((q) => q.stats.damage));
     for (const q of game.players) {
       y += 36;
       const s = q.stats;
-      const vals = [q.name, q.weapon.name, String(s.damage), String(s.weakHits), String(s.hitsTaken), String(s.faints)];
+      const vals = [q.name, q.weapon.name, String(s.damage), String(s.weakHits), String(s.breaks || 0), String(s.revives || 0), String(s.hitsTaken), String(s.faints)];
       cols.forEach(([, x, align], i) => {
         const color = i === 0 ? q.colors.ui : (i === 2 && s.damage === best && best > 0 ? '#ffe27a' : '#ffffff');
         drawText(ctx, vals[i], x, y, { size: 19, weight: i === 0 ? 'bold' : 'normal', align, color });
@@ -525,6 +707,8 @@ const UI = {
     if (Net.error) {
       drawText(ctx, Net.error, W / 2, 530, { size: 18, weight: 'bold', align: 'center', color: '#ff7a5a' });
     }
+    drawText(ctx, 'Im Kampf: Liegt ein Mitspieler am Boden, stell dich neben ihn und halte E, um ihm aufzuhelfen.',
+      W / 2, 578, { size: 14, align: 'center', color: '#9fd8a8' });
     drawText(ctx, 'Braucht eine Internetverbindung. Wer die Lobby erstellt, ist Host und berechnet den Kampf –',
       W / 2, 600, { size: 14, align: 'center', color: '#9c8b74' });
     drawText(ctx, 'der Host sollte das Spiel deshalb im Vordergrund lassen. Je mehr Jäger, desto stärker das Monster.',
@@ -599,12 +783,13 @@ const UI = {
       drawText(ctx, WEAPONS[e.weapon].name, x + 118, y + 80, { size: 16, color: WEAPONS[e.weapon].color });
     }
 
-    // eigene Waffe (Klickflächen 0–4)
+    // eigene Waffe (Klickflächen 0 … Anzahl-1)
     const me = lobby.players.find((p) => p.id === Net.slot);
     const myWeapon = me ? me.weapon : game.weaponKey;
-    drawText(ctx, 'Deine Waffe  (A / D, 1–5 oder klicken)', W / 2, 330, { size: 16, align: 'center', color: '#c8b89c' });
-    const ww = 150, wh = 92, wg = 12;
-    const wx0 = (W - (ww * 5 + wg * 4)) / 2;
+    drawText(ctx, `Deine Waffe  (A / D, 1–${WEAPON_ORDER.length} oder klicken)`, W / 2, 330, { size: 16, align: 'center', color: '#c8b89c' });
+    const wg = 10, wh = 92;
+    const ww = Math.min(150, (W - 80 - wg * (WEAPON_ORDER.length - 1)) / WEAPON_ORDER.length);
+    const wx0 = (W - (ww * WEAPON_ORDER.length + wg * (WEAPON_ORDER.length - 1))) / 2;
     WEAPON_ORDER.forEach((key, i) => {
       const x = wx0 + i * (ww + wg);
       const y = 348;
@@ -619,36 +804,46 @@ const UI = {
       drawText(ctx, WEAPONS[key].name, x + ww / 2, y + 76, { size: 14, weight: sel ? 'bold' : 'normal', align: 'center', color: sel ? WEAPONS[key].color : '#bfae92' });
     });
 
-    // Monster (Host wählt: Klickflächen 5 und 6)
+    // Monster und Arena (Host wählt; Klickflächen siehe LOBBY_CARDS)
     const T = MONSTER_TYPES[lobby.monsterKey] || MONSTER_TYPES.grubbel;
     const n = Math.max(1, lobby.players.length);
     const sc = mpScaling(n);
-    const mw = 560, mh = 96, my = 462;
+    const mw = 560, mh = 78, my = 452;
     const mx = (W - mw) / 2;
     const host = Net.isHost;
     this.drawCard(ctx, mx, my, mw, mh, false, '#f3d6a0');
-    drawText(ctx, 'Gegner', mx + 20, my + 22, { size: 13, color: '#a08c70' });
-    drawText(ctx, T.name, mx + 20, my + 52, { size: 28, weight: 'bold', color: '#f3d6a0' });
-    ctx.font = `bold 28px ${FONT}`;
-    drawStars(ctx, mx + 36 + ctx.measureText(T.name).width, my + 52, T.difficulty, 3, DIFF_COLORS[T.difficulty]);
-    drawText(ctx, T.diffName, mx + mw - 20, my + 52, { size: 16, weight: 'bold', align: 'right', color: DIFF_COLORS[T.difficulty] });
+    drawText(ctx, 'Gegner', mx + 20, my + 20, { size: 13, color: '#a08c70' });
+    drawText(ctx, T.name, mx + 20, my + 48, { size: 26, weight: 'bold', color: '#f3d6a0' });
+    ctx.font = `bold 26px ${FONT}`;
+    const D = diffInfo(T);
+    drawStars(ctx, mx + 36 + ctx.measureText(T.name).width, my + 46, T.difficulty, T.difficulty, D.color);
+    drawText(ctx, D.name, mx + mw - 20, my + 46, { size: 16, weight: 'bold', align: 'right', color: D.color });
     const scaleText = n === 1 ? 'Allein: normale Stärke'
       : `Für ${n} Jäger: Leben ×${sc.hp.toFixed(1).replace('.', ',')}  ·  Schaden +${Math.round((sc.dmg - 1) * 100)} %  ·  kürzere Pausen`;
-    drawText(ctx, scaleText, mx + 20, my + 80, { size: 13, color: '#ffb070' });
+    drawText(ctx, scaleText, mx + 20, my + 68, { size: 13, color: '#ffb070' });
+
+    const AT = ARENA_TYPES[lobby.arenaKey];
+    const ay = 538, ah = 44;
+    this.drawCard(ctx, mx, ay, mw, ah, false, AT ? AT.color : '#d8c8b0');
+    drawText(ctx, 'Arena', mx + 20, ay + 28, { size: 13, color: '#a08c70' });
+    drawText(ctx, AT ? AT.name : 'Zufällig', mx + 80, ay + 29, { size: 19, weight: 'bold', color: AT ? AT.color : '#e8dcc8' });
+    drawText(ctx, AT ? AT.hazardText : 'Jeder Kampf in einer anderen Arena', mx + mw - 18, ay + 28, { size: 12, align: 'right', color: '#bfae92' });
+
     if (host) {
-      for (const [i, ax, sym] of [[5, mx - 62, '◀'], [6, mx + mw + 12, '▶']]) {
-        this.cards[i] = { x: ax, y: my + 18, w: 50, h: 60 };
-        this.drawCard(ctx, ax, my + 18, 50, 60, false, '#f3d6a0');
-        drawText(ctx, sym, ax + 25, my + 48, { size: 22, align: 'center', color: '#f3d6a0' });
+      for (const [i, ax, sym, y, h] of [[LOBBY_CARDS.mPrev, mx - 62, '◀', my + 9, 60], [LOBBY_CARDS.mNext, mx + mw + 12, '▶', my + 9, 60],
+        [LOBBY_CARDS.aPrev, mx - 62, '◀', ay, ah], [LOBBY_CARDS.aNext, mx + mw + 12, '▶', ay, ah]]) {
+        this.cards[i] = { x: ax, y, w: 50, h };
+        this.drawCard(ctx, ax, y, 50, h, false, '#f3d6a0');
+        drawText(ctx, sym, ax + 25, y + h / 2 + 7, { size: 20, align: 'center', color: '#f3d6a0' });
       }
       const sx = W / 2 - 180;
-      this.cards[7] = { x: sx, y: 584, w: 360, h: 56 };
-      this.drawCard(ctx, sx, 584, 360, 56, true, '#8fd36a');
-      drawText(ctx, 'Kampf starten (Enter)', W / 2, 612, { size: 22, weight: 'bold', align: 'center', color: '#d8ffc0' });
-      drawText(ctx, 'W / S: Gegner wechseln  ·  O: Optionen  ·  Esc: Lobby schließen', W / 2, 668, { size: 14, align: 'center', color: '#9c8b74' });
+      this.cards[LOBBY_CARDS.start] = { x: sx, y: 596, w: 360, h: 50 };
+      this.drawCard(ctx, sx, 596, 360, 50, true, '#8fd36a');
+      drawText(ctx, 'Kampf starten (Enter)', W / 2, 621 + 7, { size: 22, weight: 'bold', align: 'center', color: '#d8ffc0' });
+      drawText(ctx, 'W / S: Gegner  ·  T: Arena  ·  O: Optionen  ·  Esc: Lobby schließen', W / 2, 676, { size: 14, align: 'center', color: '#9c8b74' });
     } else {
-      drawText(ctx, 'Warte, bis der Host den Kampf startet …', W / 2, 612, { size: 20, align: 'center', color: '#f3d6a0' });
-      drawText(ctx, 'O: Optionen  ·  Esc: Lobby verlassen', W / 2, 668, { size: 14, align: 'center', color: '#9c8b74' });
+      drawText(ctx, 'Warte, bis der Host den Kampf startet …', W / 2, 624, { size: 20, align: 'center', color: '#f3d6a0' });
+      drawText(ctx, 'O: Optionen  ·  Esc: Lobby verlassen', W / 2, 676, { size: 14, align: 'center', color: '#9c8b74' });
     }
     drawText(ctx, `${lobby.players.length} / ${NET_MAX_PLAYERS} Jäger`, W - 24, 128, { size: 16, align: 'right', color: '#c8b89c' });
   },

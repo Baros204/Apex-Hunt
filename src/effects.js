@@ -5,6 +5,7 @@ const FX = {
   hitstop: 0,
   trauma: 0,
   particles: [],
+  sparks: [],          // Aufprall-Blitze (heller Stern am Trefferpunkt)
   numbers: [],
   banners: [],
   flash: null,
@@ -13,9 +14,15 @@ const FX = {
     this.hitstop = 0;
     this.trauma = 0;
     this.particles = [];
+    this.sparks = [];
     this.numbers = [];
     this.banners = [];
     this.flash = null;
+  },
+
+  // Aufprall-Blitz: kurzer, heller Stern – size ≈ Radius
+  spark(x, y, color = '#ffffff', size = 24) {
+    this.sparks.push({ x, y, color, size, rot: rand(0, 1), life: 0.14, max: 0.14 });
   },
 
   // Friert die Spiellogik kurz ein – das "Gewicht" eines Treffers.
@@ -97,6 +104,8 @@ const FX = {
       p.vy *= drag;
     }
     this.particles = this.particles.filter((p) => p.life > 0);
+    for (const k of this.sparks) k.life -= dt;
+    this.sparks = this.sparks.filter((k) => k.life > 0);
   },
 
   shakeOffset() {
@@ -105,6 +114,31 @@ const FX = {
   },
 
   drawWorld(ctx) {
+    if (this.sparks.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const k of this.sparks) {
+        const t = k.life / k.max;
+        const sz = k.size * (1.25 - t * 0.5);
+        ctx.globalAlpha = t;
+        const g = ctx.createRadialGradient(k.x, k.y, 0, k.x, k.y, sz);
+        g.addColorStop(0, 'rgba(255,255,255,0.9)');
+        g.addColorStop(0.35, hexA(k.color, 0.55));
+        g.addColorStop(1, hexA(k.color, 0));
+        ctx.fillStyle = g;
+        fillCircle(ctx, k.x, k.y, sz);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = k.rot + (i * Math.PI) / 4;
+          const rr = i % 2 === 0 ? sz * 1.1 : sz * 0.16;
+          ctx.lineTo(k.x + Math.cos(a) * rr, k.y + Math.sin(a) * rr);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     for (const p of this.particles) {
       ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
       ctx.fillStyle = p.color;
@@ -178,4 +212,90 @@ function personalFX(p, name, ...args) {
 function hitStopOn(t, ...ents) {
   if (!Game.mp) { FX.hitStop(t); return; }
   for (const e of ents) if (e) e.freeze = Math.max(e.freeze || 0, t);
+}
+
+// =====================================================================
+// Figuren-Schattierung: Eine Figur wird zuerst auf eine kleine Zwischenfläche gezeichnet,
+// bekommt dort Licht von oben links und Schatten unten rechts (nur auf ihren eigenen Pixeln)
+// und wird dann mit dunkler Kontur ins Bild gesetzt. So wirken alle Figuren einheitlich plastisch.
+// =====================================================================
+const SPRITE_BUF = {};
+
+function spriteBuffer(key, S) {
+  let c = SPRITE_BUF[key];
+  if (!c || c.width < S) {
+    c = document.createElement('canvas');
+    c.width = c.height = S;
+    SPRITE_BUF[key] = c;
+  }
+  return c;
+}
+
+// x, y: Mittelpunkt (aktuelle Koordinaten von ctx); S: Größe der Zwischenfläche;
+// R: ungefährer Radius der Figur (für den Lichtverlauf); fn(c): zeichnet um (0, 0)
+function drawShaded(ctx, x, y, S, R, fn, o = {}) {
+  S = Math.ceil(S);
+  const A = spriteBuffer('a' + (o.slot || ''), S);
+  const B = spriteBuffer('b' + (o.slot || ''), S);
+  const N = A.width;
+  const a = A.getContext('2d');
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  a.setTransform(1, 0, 0, 1, 0, 0);
+  a.globalCompositeOperation = 'source-over';
+  a.globalAlpha = 1;
+  a.clearRect(0, 0, N, N);
+  a.translate(N / 2 + (x - ix), N / 2 + (y - iy));
+  fn(a);
+  a.setTransform(1, 0, 0, 1, 0, 0);
+  // Licht und Schatten nur dort, wo die Figur ist
+  a.globalCompositeOperation = 'source-atop';
+  const g = a.createLinearGradient(N / 2 - R, N / 2 - R, N / 2 + R, N / 2 + R);
+  g.addColorStop(0, `rgba(255,246,228,${o.light != null ? o.light : 0.2})`);
+  g.addColorStop(0.45, 'rgba(255,255,255,0)');
+  g.addColorStop(1, `rgba(12,6,28,${o.shadow != null ? o.shadow : 0.34})`);
+  a.fillStyle = g;
+  a.fillRect(0, 0, N, N);
+  a.globalCompositeOperation = 'source-over';
+  // Kontur: Silhouette einfärben und leicht versetzt darunterlegen
+  const b = B.getContext('2d');
+  b.setTransform(1, 0, 0, 1, 0, 0);
+  b.globalCompositeOperation = 'source-over';
+  b.clearRect(0, 0, N, N);
+  b.drawImage(A, 0, 0);
+  b.globalCompositeOperation = 'source-in';
+  b.fillStyle = o.outline || 'rgba(14,9,6,0.8)';
+  b.fillRect(0, 0, N, N);
+  b.globalCompositeOperation = 'source-over';
+  const w = o.w || 2;
+  const left = ix - N / 2;
+  const top = iy - N / 2;
+  for (const [dx, dy] of [[-w, 0], [w, 0], [0, -w], [0, w]]) ctx.drawImage(B, left + dx, top + dy);
+  ctx.drawImage(A, left, top);
+}
+
+// '#rrggbb' → 'rgba(r,g,b,a)'
+function hexA(hex, a) {
+  let h = hex.slice(1);
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  const n = parseInt(h, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+// Kreisförmiger Verlauf entlang eines Schwungs: hinten durchsichtig, an der Schneide kräftig
+function sweepGradient(ctx, start, end, sweep, color, a0, a1) {
+  if (!ctx.createConicGradient) return hexA(color, a1 * 0.6);
+  const from = sweep > 0 ? start : end;
+  const span = Math.min(0.999, Math.abs(end - start) / TAU);
+  const g = ctx.createConicGradient(from, 0, 0);
+  if (sweep > 0) {
+    g.addColorStop(0, hexA(color, a0));
+    g.addColorStop(span, hexA(color, a1));
+    g.addColorStop(Math.min(1, span + 0.001), hexA(color, 0));
+  } else {
+    g.addColorStop(0, hexA(color, a1));
+    g.addColorStop(span, hexA(color, a0));
+    g.addColorStop(Math.min(1, span + 0.001), hexA(color, 0));
+  }
+  return g;
 }

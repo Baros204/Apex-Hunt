@@ -4,18 +4,19 @@
 // (eigene Trefferzone, die beim Drehen mitschwingt). Der Schuppenpanzer ist zäh.
 
 const VEXRA_CRYSTAL = { name: 'Schwanzkristall', mult: 1.8 };
+const VEXRA_STUMP = { name: 'Schwanzstumpf', mult: 1.1 };
 const VEXRA_SEG = 15;
 const VEXRA_SEGMENTS = 9;
 
 MONSTER_TYPES.vexra = {
   name: 'Vexra',
   difficulty: 3,
-  diffName: 'Schwer',
   desc: ['Flinke Blitzechse. Kurze', 'Ankündigungen, viele Angriffe', 'aus der Ferne. Für Profis.'],
   weakText: 'Schwachstelle: Schwanzkristall',
   special: 'Blitzlinien & Sturmentladung: nicht blockbar',
   hp: 2000,
   r: 42,
+  spriteSize: 9,
   speed: 150,
   runMult: 1.5,
   turn: 2.4,
@@ -32,6 +33,14 @@ MONSTER_TYPES.vexra = {
   parts: [
     { name: 'Kopf', max: 40, mult: 1.25 },
     { name: 'Schuppenpanzer', max: 180, mult: 0.85 },
+  ],
+  breaks: [
+    { key: 'crystal', name: 'Schwanzkristall', part: 'Schwanzkristall', hp: 200, text: 'Schwanzkristall zersplittert!',
+      effectText: 'Keine Blitzlinien mehr · Sturmentladung kleiner',
+      disable: ['Blitzlinien'], mods: { 'Sturmentladung': { radius: 0.75, dmg: 0.8 } } },
+    { key: 'collar', name: 'Kragenstacheln', part: 'Kopf', hp: 220, text: 'Kragenstacheln abgebrochen!',
+      effectText: 'Kopf verwundbarer · Funkenschwarm schwächer',
+      partMult: { 'Kopf': 1.5 }, mods: { 'Funkenschwarm': { count: 0.6 } } },
   ],
   attacks: [
     { kind: 'cone', name: 'Klauenbiss', dir: 'front', maxD: 170, w: 5,
@@ -88,7 +97,7 @@ MONSTER_TYPES.vexra = {
 
   extraTargets(m) {
     const tip = m.vis.tail[m.vis.tail.length - 1];
-    return [{ x: tip.x, y: tip.y, r: 18, part: VEXRA_CRYSTAL }];
+    return [{ x: tip.x, y: tip.y, r: 18, part: m.broken.crystal ? VEXRA_STUMP : VEXRA_CRYSTAL }];
   },
 
   draw(ctx, m) {
@@ -117,17 +126,41 @@ MONSTER_TYPES.vexra = {
     ctx.save();
     ctx.translate(tip.x - m.x, tip.y - m.y);
     ctx.rotate(ta);
-    const glow = 0.35 + Math.sin(m.anim * 5) * 0.15;
-    ctx.fillStyle = `rgba(127,232,255,${glow})`;
-    fillCircle(ctx, 4, 0, 18);
-    ctx.fillStyle = C.crystal;
-    ctx.beginPath();
-    ctx.moveTo(-4, 0);
-    ctx.lineTo(6, -9);
-    ctx.lineTo(20, 0);
-    ctx.lineTo(6, 9);
-    ctx.closePath();
-    ctx.fill();
+    if (m.broken.crystal) {
+      // zersplittert: dunkler Stumpf ohne Leuchten
+      ctx.fillStyle = '#4a5a70';
+      ctx.beginPath();
+      ctx.moveTo(-4, 0);
+      ctx.lineTo(3, -7);
+      ctx.lineTo(8, -2);
+      ctx.lineTo(5, 6);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      const cw = m.wear('crystal');
+      // beschädigt: Leuchten flackert und wird schwächer
+      const glow = (0.35 + Math.sin(m.anim * 5) * 0.15) * (1 - cw * 0.6) * (cw > 0.5 && Math.sin(m.anim * 37) > 0.6 ? 0.3 : 1);
+      ctx.fillStyle = `rgba(127,232,255,${glow})`;
+      fillCircle(ctx, 4, 0, 18);
+      ctx.fillStyle = C.crystal;
+      ctx.beginPath();
+      ctx.moveTo(-4, 0);
+      ctx.lineTo(6, -9);
+      ctx.lineTo(20, 0);
+      ctx.lineTo(6, 9);
+      ctx.closePath();
+      ctx.fill();
+      if (cw > 0.35) {
+        ctx.strokeStyle = 'rgba(20,40,70,0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(2, -4);
+        ctx.lineTo(9, 1);
+        ctx.lineTo(7, 6);
+        if (cw > 0.7) { ctx.moveTo(12, -3); ctx.lineTo(15, 2); }
+        ctx.stroke();
+      }
+    }
     ctx.restore();
 
     ctx.rotate(m.facing);
@@ -151,11 +184,13 @@ MONSTER_TYPES.vexra = {
     ctx.lineCap = 'butt';
 
     // Körper
-    ctx.fillStyle = C.body;
+    ctx.fillStyle = litFill(ctx, m, 0, 0, r * 1.05, C.body);
     fillEllipse(ctx, 0, 0, r * 1.1, r * 0.62);
     ctx.strokeStyle = C.dark;
     ctx.lineWidth = 3;
     ctx.stroke();
+    bodyTexture(ctx, 0, 0, r * 1.1, r * 0.62, 55, 'rgba(10,14,30,0.4)', 'scale', 31);
+    bodyTexture(ctx, 0, 0, r * 1.1, r * 0.62, 20, 'rgba(170,230,255,0.16)', 'scale', 32);
     ctx.strokeStyle = C.accent;
     ctx.globalAlpha *= 0.8;
     ctx.lineWidth = 3;
@@ -172,7 +207,7 @@ MONSTER_TYPES.vexra = {
     let headOff = 0;
     if (P.swingK !== null && !P.rear && !P.spin) headOff = P.swingK < 0 ? P.swingK * r * 0.2 : P.swingK * r * 0.4;
     const hx = r * 1.15 + headOff;
-    ctx.fillStyle = C.body;
+    ctx.fillStyle = litFill(ctx, m, hx, 0, r * 0.5, C.body);
     ctx.beginPath();
     ctx.moveTo(hx - r * 0.4, -r * 0.36);
     ctx.lineTo(hx + r * 0.45, -r * 0.14);
@@ -189,7 +224,8 @@ MONSTER_TYPES.vexra = {
     for (const s of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(hx - r * 0.3, s * r * 0.28);
-      ctx.lineTo(hx - r * 0.8, s * r * 0.62);
+      const cl = m.broken.collar ? 0 : 1 - m.wear('collar') * 0.25;
+      ctx.lineTo(hx - r * (0.5 + 0.3 * cl), s * r * (0.4 + 0.22 * cl));
       ctx.lineTo(hx - r * 0.45, s * r * 0.2);
       ctx.closePath();
       ctx.fill();

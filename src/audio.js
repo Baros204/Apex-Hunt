@@ -202,6 +202,43 @@ const Sound = {
       case 'ui':
         this.tone(880, t, 0.08, { type: 'triangle', vol: 0.12 });
         break;
+      case 'creak': // Holz knarrt
+        this.tone(140, t, 0.35, { type: 'sawtooth', vol: 0.08, freqEnd: 95, filter: 'bandpass', filterFreq: 700, q: 6 });
+        this.noise(t + 0.1, 0.25, { filter: 'bandpass', freq: 500, q: 3, vol: 0.18 });
+        break;
+      case 'sizzle': // Lava zischt
+        this.noise(t, 0.7, { filter: 'highpass', freq: 2500, freqEnd: 900, vol: 0.28, attack: 0.05 });
+        this.tone(70, t, 0.5, { freqEnd: 40, vol: 0.3 });
+        break;
+      case 'vine': // Ranken peitschen
+        this.noise(t, 0.18, { filter: 'bandpass', freq: 1800, freqEnd: 600, q: 2, vol: 0.3 });
+        this.tone(220, t, 0.15, { type: 'triangle', vol: 0.1, freqEnd: 140 });
+        break;
+      case 'shatter': // Eis splittert, k = Stärke
+        this.noise(t, 0.25 + 0.2 * k, { filter: 'highpass', freq: 3500, vol: 0.3 * k + 0.1 });
+        [2400, 3100, 3900].forEach((f, i) => this.tone(f, t + i * 0.03, 0.18, { type: 'triangle', vol: 0.05 * k + 0.02 }));
+        break;
+      case 'wind': // Frostwind zieht auf
+        this.noise(t, 2.2, { filter: 'bandpass', freq: 400, freqEnd: 1400, q: 1.5, vol: 0.22, attack: 0.6 });
+        break;
+      case 'spark': // Runenstab-Funke
+        this.tone(1400 + 200 * k, t, 0.09, { type: 'triangle', vol: 0.12, freqEnd: 700 });
+        this.noise(t, 0.05, { filter: 'highpass', freq: 4000, vol: 0.12 });
+        break;
+      case 'beam': // Strahl-Puls
+        this.tone(320, t, 0.11, { type: 'sawtooth', vol: 0.05, freqEnd: 360, filter: 'lowpass', filterFreq: 1800 });
+        break;
+      case 'rune': // Rune wird gesetzt
+        [880, 1320].forEach((f, i) => this.tone(f, t + i * 0.06, 0.25, { type: 'sine', vol: 0.1 }));
+        break;
+      case 'runeBoom':
+        this.noise(t, 0.35, { freq: 1600, freqEnd: 200, vol: 0.35 });
+        this.tone(520, t, 0.3, { type: 'triangle', vol: 0.16, freqEnd: 130 });
+        this.tone(90, t, 0.3, { freqEnd: 40, vol: 0.35 });
+        break;
+      case 'chain': // Kette rasselt
+        for (let i = 0; i < 4; i++) this.noise(t + i * 0.035, 0.03, { filter: 'bandpass', freq: 3200 + i * 300, q: 4, vol: 0.18 });
+        break;
       case 'fanfare':
         [62, 66, 69, 74].forEach((n, i) => this.tone(midiFreq(n), t + i * 0.12, 0.5 + (i === 3 ? 0.8 : 0), { type: 'triangle', vol: 0.18 }));
         break;

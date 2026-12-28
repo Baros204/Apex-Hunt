@@ -5,7 +5,6 @@
 MONSTER_TYPES.grubbel = {
   name: 'Grubbel',
   difficulty: 1,
-  diffName: 'Leicht',
   desc: ['Mürrischer Wühler mit dicken', 'Hauern. Langsam und gut zu', 'lesen – ideal zum Üben.'],
   weakText: 'Schwachstelle: Hinterteil',
   special: 'Alle Angriffe blockbar',
@@ -28,6 +27,13 @@ MONSTER_TYPES.grubbel = {
     { name: 'Kopf', max: 40, mult: 1.0 },
     { name: 'Flanke', max: 125, mult: 1.1 },
     { name: 'Hinterteil', max: 180, mult: 1.5 },
+  ],
+  breaks: [
+    { key: 'tusks', name: 'Hauer', part: 'Kopf', hp: 150, text: 'Hauer abgebrochen!',
+      effectText: 'Hauerstoß und Rammstoß sind schwächer',
+      mods: { 'Hauerstoß': { dmg: 0.6, kb: 0.6 }, 'Rammstoß': { dmg: 0.7 } } },
+    { key: 'bristles', name: 'Borstenkamm', part: 'Flanke', hp: 220, text: 'Borstenkamm zerfetzt!',
+      effectText: 'Die Flanke ist jetzt verwundbar', partMult: { 'Flanke': 1.35 } },
   ],
   attacks: [
     { kind: 'cone', name: 'Hauerstoß', dir: 'front', maxD: 190, w: 5,
@@ -76,19 +82,24 @@ MONSTER_TYPES.grubbel = {
     ctx.stroke();
 
     // Körper
-    ctx.fillStyle = C.body;
+    ctx.fillStyle = litFill(ctx, m, 0, 0, r * 1.1, C.body);
     fillEllipse(ctx, 0, 0, r * 1.15, r * 0.85);
     ctx.strokeStyle = C.dark;
     ctx.lineWidth = 3;
     ctx.stroke();
+    bodyTexture(ctx, 0, 0, r * 1.15, r * 0.85, 46, 'rgba(40,24,14,0.35)', 'fur', 11);
+    bodyTexture(ctx, 0, 0, r * 1.15, r * 0.85, 18, 'rgba(255,225,190,0.14)', 'fur', 12);
 
     // Weiches Hinterteil (Schwachstelle)
-    ctx.fillStyle = C.patch;
+    ctx.fillStyle = litFill(ctx, m, -r * 0.72, 0, r * 0.45, C.patch);
     fillEllipse(ctx, -r * 0.72, 0, r * 0.36, r * 0.52);
 
-    // Borstenkamm
+    // Borstenkamm (zerfetzt: nur noch Stummel)
     ctx.fillStyle = C.dark;
+    const bw = m.wear('bristles');
     for (let i = 0; i < 7; i++) {
+      if (m.broken.bristles && i % 3 !== 0) continue;
+      if ((bw > 0.4 && i === 2) || (bw > 0.75 && i === 5)) continue;   // erste Borsten fehlen schon
       const x = -r * 0.45 + i * r * 0.15;
       ctx.beginPath();
       ctx.moveTo(x - 6, -4);
@@ -101,7 +112,7 @@ MONSTER_TYPES.grubbel = {
 
     // Kopf
     const hx = r * 0.95 + headOff;
-    ctx.fillStyle = C.body;
+    ctx.fillStyle = litFill(ctx, m, hx, 0, r * 0.5, C.body);
     fillEllipse(ctx, hx, 0, r * 0.5, r * 0.48);
     ctx.strokeStyle = C.dark;
     ctx.lineWidth = 3;
@@ -117,24 +128,46 @@ MONSTER_TYPES.grubbel = {
       ctx.fill();
     }
     // Schnauze
-    ctx.fillStyle = C.snout;
+    ctx.fillStyle = litFill(ctx, m, hx + r * 0.42, 0, r * 0.24, C.snout);
     fillEllipse(ctx, hx + r * 0.42, 0, r * 0.2, r * 0.26);
     ctx.fillStyle = C.dark;
     fillCircle(ctx, hx + r * 0.5, -5, 3);
     fillCircle(ctx, hx + r * 0.5, 5, 3);
-    // Hauer
+    // Hauer (abgebrochen: kurze Stümpfe)
     ctx.fillStyle = C.tusk;
+    const tw = m.wear('tusks');
+    const tipK = tw > 0.7 ? 0.85 : 1;   // Spitzen splittern ab
     for (const s of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(hx + r * 0.3, s * r * 0.22);
-      ctx.quadraticCurveTo(hx + r * 0.6, s * r * 0.3, hx + r * 0.68, s * r * 0.5);
+      if (!m.broken.tusks && tipK < 1) {
+        ctx.quadraticCurveTo(hx + r * 0.56, s * r * 0.3, hx + r * 0.62, s * r * 0.44);
+        ctx.lineTo(hx + r * 0.55, s * r * 0.45);
+      } else if (m.broken.tusks) {
+        ctx.lineTo(hx + r * 0.42, s * r * 0.3);
+        ctx.lineTo(hx + r * 0.36, s * r * 0.38);
+      } else {
+        ctx.quadraticCurveTo(hx + r * 0.6, s * r * 0.3, hx + r * 0.68, s * r * 0.5);
+      }
       ctx.lineTo(hx + r * 0.3, s * r * 0.36);
       ctx.closePath();
       ctx.fill();
+      if (tw > 0.35) {   // Risse
+        ctx.strokeStyle = 'rgba(70,50,30,0.8)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(hx + r * 0.4, s * r * 0.26);
+        ctx.lineTo(hx + r * 0.47, s * r * 0.34);
+        ctx.lineTo(hx + r * 0.44, s * r * 0.4);
+        ctx.stroke();
+      }
     }
     // Augen
     ctx.fillStyle = C.eye;
     fillCircle(ctx, hx + r * 0.12, -r * 0.2, 4);
     fillCircle(ctx, hx + r * 0.12, r * 0.2, 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    fillCircle(ctx, hx + r * 0.14, -r * 0.2 - 1.3, 1.3);
+    fillCircle(ctx, hx + r * 0.14, r * 0.2 - 1.3, 1.3);
   },
 };

@@ -20,10 +20,12 @@ const Game = {
   monster: null,
   weaponKey: 'greatsword',
   monsterKey: 'grubbel',
+  arenaPick: 'random',  // gewählte Arena ('random' = Zufall)
   time: 0,
   realTime: 0,
   lives: MP_LIVES,
-  loseT: 0,             // Mehrspieler: Countdown bis zur Niederlage nach der letzten Ohnmacht
+  loseT: 0,
+  slowmo: 0,            // Einzelspieler: Zeitlupe nach perfektem Ausweichen             // Mehrspieler: Countdown bis zur Niederlage nach der letzten Ohnmacht
   joinCode: '',
   cam: { x: 0, y: 0, cx: 0, cy: 0 },
 
@@ -52,11 +54,28 @@ const Game = {
     this.state = 'lobby';
   },
 
-  // Mehrspieler: ein Jäger ist umgekippt (nur beim Host aufgerufen)
+  // Mehrspieler: ein Jäger ist umgekippt (nur beim Host aufgerufen). Er liegt erst am Boden –
+  // Mitspieler können ihn mit E aufrichten. Liegen alle, zählt es sofort als Ohnmacht.
   onFaint(p) {
-    this.lives = Math.max(0, this.lives - 1);
+    const standing = this.players.filter((q) => q.alive);
+    if (!standing.length) {
+      for (const q of this.players) if (q.state === 'dead' && (q.downT > 0 || q === p)) this.onBleedOut(q);
+      return;
+    }
+    p.downT = DOWN_TIME;
+    p.reviveT = 0;
+    FX.banner(`${p.name} ist am Boden!`, '#ff8a6a', 2.0, 'In der Nähe E halten zum Aufhelfen');
+  },
+
+  // Keiner hat geholfen: Ohnmacht zählt, Wiedereinstieg am Rand
+  onBleedOut(p) {
+    p.downT = 0;
+    p.stats.faints++;
+    p.reviveT = 0;
+    if (this.lives <= 0) return;
+    this.lives -= 1;
     if (this.lives > 0) {
-      p.respawnT = 6;
+      p.respawnT = 3;
       FX.banner(`${p.name} ist ohnmächtig!`, '#ff8a6a', 2.0,
         this.lives === 1 ? 'Noch eine Ohnmacht – dann ist der Kampf verloren!' : `Noch ${this.lives} Ohnmachten bis zur Niederlage`);
     } else {
@@ -72,15 +91,14 @@ function beginFight() {
   Game.time = 0;
   Game.lives = MP_LIVES;
   Game.loseT = 0;
+  Game.slowmo = 0;
   Game.paused = false;
   Game.state = 'fight';
   Game.cam.cx = Game.player.x;
   Game.cam.cy = (Game.player.y + Game.monster.y) / 2;
   updateCamera(1);
   const T = Game.monster.type;
-  const sub = Game.mp && Game.players.length > 1
-    ? `Schwierigkeit: ${T.diffName}  ·  verstärkt für ${Game.players.length} Jäger`
-    : `Schwierigkeit: ${T.diffName}`;
+  const sub = Arena.type.name + (Game.mp && Game.players.length > 1 ? ` · verstärkt für ${Game.players.length} Jäger` : '');
   FX.banner(`${T.name} erscheint!`, '#ffb347', 2.2, sub);
   FX.shake(0.3);
   Sound.play('roar');
@@ -88,11 +106,19 @@ function beginFight() {
 
 function spawnX(i, n) { return ARENA.w / 2 + (i - (n - 1) / 2) * 90; }
 
+// Arena für den nächsten Kampf: Zufall oder feste Wahl, dazu ein neuer Startwert
+function rollArena(pick) {
+  const key = ARENA_TYPES[pick] ? pick : ARENA_ORDER[Math.floor(Math.random() * ARENA_ORDER.length)];
+  return { key, seed: Math.floor(Math.random() * 1e9) };
+}
+
 function startFight() {
   Game.mp = false;
   Game.player = new Player(Game.weaponKey, ARENA.w / 2, ARENA.h * 0.74, new LocalControls(), 0, Settings.name);
   Game.players = [Game.player];
   Game.monster = new Monster(Game.monsterKey, ARENA.w / 2, ARENA.h * 0.32);
+  const ar = rollArena(Game.arenaPick);
+  Arena.setup(ar.key, ar.seed);
   Arena.reset(Game);
   beginFight();
 }
@@ -114,10 +140,12 @@ function startHostFight() {
   });
   Game.player = Game.players.find((p) => p.id === Net.slot);
   Game.monster = new Monster(Net.lobby.monsterKey, ARENA.w / 2, ARENA.h * 0.32, n);
+  const ar = rollArena(Net.lobby.arenaKey);
+  Arena.setup(ar.key, ar.seed);
   Arena.reset(Game);
   Net.events = [];
   Net.personal = {};
-  Net.broadcast({ t: 'start', monsterKey: Net.lobby.monsterKey, players: lp });
+  Net.broadcast({ t: 'start', monsterKey: Net.lobby.monsterKey, players: lp, arenaKey: ar.key, arenaSeed: ar.seed });
   Net.recording = true;
   Net.sendT = 0;
   beginFight();
@@ -130,6 +158,7 @@ Game.startClientFight = function (msg) {
   Game.players = msg.players.map((e, i) => new Player(e.weapon, spawnX(i, n), ARENA.h * 0.76, null, e.id, e.name));
   Game.player = Game.players.find((p) => p.id === Net.slot) || Game.players[0];
   Game.monster = new Monster(msg.monsterKey, ARENA.w / 2, ARENA.h * 0.32, n);
+  Arena.setup(msg.arenaKey, msg.arenaSeed || 1);
   Arena.rocks = [];
   Arena.rubble = [];
   Arena.falling = [];
@@ -207,6 +236,12 @@ function updateFight(dt, menuBusy) {
 
   Input.mouse.wx = Input.mouse.x + Game.cam.x;
   Input.mouse.wy = Input.mouse.y + Game.cam.y;
+
+  // Zeitlupe: Spiel läuft kurz mit 30 % Tempo
+  if (Game.slowmo > 0) {
+    Game.slowmo -= dt;
+    dt *= 0.3;
+  }
 
   const m = Game.monster;
   if (end) {
@@ -303,11 +338,13 @@ function menuNav(count, key) {
   return -1;
 }
 
-function menuSelect(count, indexKey, onPick) {
+function menuSelect(count, indexKey, onPick, vertical = false) {
   const hover = UI.hitTest(Input.mouse.x, Input.mouse.y);
   if (hover >= 0 && Input.aimMode === 'mouse') UI[indexKey] = hover;
   if (Input.wasPressed('left')) { UI[indexKey] = (UI[indexKey] + count - 1) % count; Sound.play('ui'); }
   if (Input.wasPressed('right')) { UI[indexKey] = (UI[indexKey] + 1) % count; Sound.play('ui'); }
+  if (vertical && Input.wasPressed('up')) { UI[indexKey] = (UI[indexKey] + count - 1) % count; Sound.play('ui'); }
+  if (vertical && Input.wasPressed('down')) { UI[indexKey] = (UI[indexKey] + 1) % count; Sound.play('ui'); }
   for (let i = 0; i < count; i++) {
     if (Input.wasPressed('n' + (i + 1))) return onPick(i);
   }
@@ -340,8 +377,17 @@ function updateMenus() {
       menuSelect(MONSTER_ORDER.length, 'monsterIndex', (i) => {
         Game.monsterKey = MONSTER_ORDER[i];
         UI.monsterIndex = i;
+        Game.state = 'arenas';
+        Sound.play('ui');
+      }, true);
+      break;
+    case 'arenas':
+      if (goBack()) { Game.state = 'monsters'; Sound.play('ui'); return; }
+      menuSelect(ARENA_ORDER.length + 1, 'arenaIndex', (i) => {
+        UI.arenaIndex = i;
+        Game.arenaPick = i === 0 ? 'random' : ARENA_ORDER[i - 1];
         startFight();
-      });
+      }, true);
       break;
     case 'mpmenu': {
       if (goBack()) { Game.state = 'title'; Sound.play('ui'); return; }
@@ -391,7 +437,8 @@ function startJoin(code) {
   Net.join(code);
 }
 
-// Lobby-Klickflächen (UI.cards): 0–4 Waffen, 5/6 Monster zurück/vor, 7 Start
+// Lobby-Klickflächen (UI.cards): Waffen 0 … n-1, dazu die Knöpfe aus LOBBY_CARDS
+const LOBBY_CARDS = { mPrev: 20, mNext: 21, start: 22, aPrev: 23, aNext: 24 };
 function updateLobby() {
   if (goBack()) { Sound.play('ui'); Game.toTitle(); Game.state = 'mpmenu'; return; }
   if (Input.wasPressed('options')) { openOptions(); return; }
@@ -418,15 +465,27 @@ function updateLobby() {
   // Host: Monster wählen und starten
   let mi = Math.max(0, MONSTER_ORDER.indexOf(Net.lobby.monsterKey));
   let mChanged = false;
-  if (Input.wasPressed('up') || (Input.wasPressed('click') && hover === 5)) { mi = (mi + MONSTER_ORDER.length - 1) % MONSTER_ORDER.length; mChanged = true; }
-  if (Input.wasPressed('down') || (Input.wasPressed('click') && hover === 6)) { mi = (mi + 1) % MONSTER_ORDER.length; mChanged = true; }
+  if (Input.wasPressed('up') || (Input.wasPressed('click') && hover === LOBBY_CARDS.mPrev)) { mi = (mi + MONSTER_ORDER.length - 1) % MONSTER_ORDER.length; mChanged = true; }
+  if (Input.wasPressed('down') || (Input.wasPressed('click') && hover === LOBBY_CARDS.mNext)) { mi = (mi + 1) % MONSTER_ORDER.length; mChanged = true; }
   if (mChanged) {
     Sound.play('ui');
     Net.lobby.monsterKey = MONSTER_ORDER[mi];
     Game.monsterKey = Net.lobby.monsterKey;
     Net.broadcastLobby();
   }
-  if (Input.wasPressed('confirm') || (Input.wasPressed('click') && hover === 7)) startHostFight();
+  // Arena wählen (T oder Klick auf die Pfeile 8/9): Zufall, dann alle Arenen
+  const arenas = ['random', ...ARENA_ORDER];
+  let ai = Math.max(0, arenas.indexOf(Net.lobby.arenaKey || 'random'));
+  let aChanged = false;
+  if (Input.wasPressed('click') && hover === LOBBY_CARDS.aPrev) { ai = (ai + arenas.length - 1) % arenas.length; aChanged = true; }
+  if (Input.wasPressed('arena') || (Input.wasPressed('click') && hover === LOBBY_CARDS.aNext)) { ai = (ai + 1) % arenas.length; aChanged = true; }
+  if (aChanged) {
+    Sound.play('ui');
+    Net.lobby.arenaKey = arenas[ai];
+    Game.arenaPick = arenas[ai];
+    Net.broadcastLobby();
+  }
+  if (Input.wasPressed('confirm') || (Input.wasPressed('click') && hover === LOBBY_CARDS.start)) startHostFight();
 }
 
 function inviteLink() {
@@ -541,6 +600,7 @@ function render() {
     case 'title': UI.drawTitle(ctx, Game); break;
     case 'weapons': UI.drawWeaponSelect(ctx, Game); break;
     case 'monsters': UI.drawMonsterSelect(ctx, Game); break;
+    case 'arenas': UI.drawArenaSelect(ctx, Game); break;
     case 'mpmenu': UI.drawMpMenu(ctx, Game); break;
     case 'join': UI.drawJoin(ctx, Game); break;
     case 'connecting': UI.drawConnecting(ctx, Game); break;
@@ -549,6 +609,23 @@ function render() {
   }
   if (Game.optionsOpen) UI.drawOptions(ctx, Game);
   UI.drawToasts(ctx);
+}
+
+// Bildschirmränder leicht abdunkeln – lenkt den Blick zur Mitte (einmal erzeugt, dann nur kopiert)
+let vignetteCanvas = null;
+function drawScreenVignette(c) {
+  if (!vignetteCanvas) {
+    vignetteCanvas = document.createElement('canvas');
+    vignetteCanvas.width = W;
+    vignetteCanvas.height = H;
+    const g = vignetteCanvas.getContext('2d');
+    const grad = g.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, W * 0.62);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.38)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, W, H);
+  }
+  c.drawImage(vignetteCanvas, 0, 0);
 }
 
 function renderFight() {
@@ -560,6 +637,7 @@ function renderFight() {
   ctx.drawImage(Arena.floor, 0, 0);
   Arena.drawGround(ctx, Game.realTime);
   m.drawGround(ctx);
+  for (const p of Game.players) p.drawGroundProjectiles(ctx);
   Arena.drawRocks(ctx);
   // nach y sortiert zeichnen, damit Überlappungen stimmen (springende Monster immer oben)
   const sortY = (e) => (e === m && m.airborne ? 1e9 : e.y);
@@ -568,11 +646,21 @@ function renderFight() {
   for (const p of Game.players) p.drawProjectiles(ctx);
   m.drawAir(ctx);
   Arena.drawAir(ctx);
-  Arena.drawBraziers(ctx, Game.realTime);
+  Arena.drawOver(ctx, Game.realTime);
+  if (Game.state === 'fight') Arena.drawPrompts(ctx, Game.player);
   if (Game.mp) UI.drawNameTags(ctx, Game);
   FX.drawWorld(ctx);
   ctx.restore();
 
+  // Farbstimmung der Arena (weiches Licht), dann Vignette
+  if (Arena.type && Arena.type.tint) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle = Arena.type.tint;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+  drawScreenVignette(ctx);
   FX.drawScreen(ctx);
   UI.drawHUD(ctx, Game);
 

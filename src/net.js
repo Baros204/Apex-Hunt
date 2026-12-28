@@ -29,7 +29,8 @@ function netReplacer(k, v) {
 // Felder von Spielern/Monster, die nur der Host zum Rechnen braucht (spart Bandbreite)
 const NET_HOST_ONLY = new Set(['moveAngle', 'stDelay', 'stunDur', 'vx', 'vy', 'kbx', 'kby', 'inX', 'inY',
   'dodgeBuf', 'combo', 'comboTimer', 'queued', 'msgCd', 'freeze', 'farT', 'behindT', 'nextAtk', 'staggerAcc',
-  'staggerThreshold', 'roarPushed', 'dmgMult', 'delayMult', 'staggerMult', 'players', 'stateDur']);
+  'staggerThreshold', 'roarPushed', 'dmgMult', 'delayMult', 'staggerMult', 'players', 'stateDur',
+  'lastWeak', 'resonanceCd', 'fatigue', 'reviveLast', 'reviving', 'rollAtk', 'perfectDone', 'chargeHead', 'cdT', 'poisonTick', 'beamT']);
 
 function packEntity(e) {
   const o = {};
@@ -68,7 +69,7 @@ const Net = {
   clients: {},         // nur Host: Spielerplatz → { conn, ctrl }
   hostConn: null,      // nur Client
   welcomed: false,
-  lobby: { players: [], monsterKey: 'grubbel' },
+  lobby: { players: [], monsterKey: 'grubbel', arenaKey: 'random' },
   sendT: 0,
   rockShapes: {},
 
@@ -100,7 +101,7 @@ const Net = {
     this.clients = {};
     this.hostConn = null;
     this.welcomed = false;
-    this.lobby = { players: [], monsterKey: Game.monsterKey };
+    this.lobby = { players: [], monsterKey: Game.monsterKey, arenaKey: Game.arenaPick };
   },
 
   fail(msg) {
@@ -132,7 +133,7 @@ const Net = {
         this.code = code;
         this.slot = 0;
         this.status = '';
-        this.lobby = { players: [{ id: 0, name: Settings.name, weapon: Game.weaponKey }], monsterKey: Game.monsterKey };
+        this.lobby = { players: [{ id: 0, name: Settings.name, weapon: Game.weaponKey }], monsterKey: Game.monsterKey, arenaKey: Game.arenaPick };
         Game.enterLobby();
       });
       peer.on('connection', (conn) => { if (this.peer === peer) this.onConnection(conn); });
@@ -214,7 +215,7 @@ const Net = {
   },
 
   broadcastLobby() {
-    this.broadcast({ t: 'lobby', players: this.lobby.players, monsterKey: this.lobby.monsterKey });
+    this.broadcast({ t: 'lobby', players: this.lobby.players, monsterKey: this.lobby.monsterKey, arenaKey: this.lobby.arenaKey });
   },
 
   sendTo(slot, msg) {
@@ -246,11 +247,7 @@ const Net = {
       g: { state: Game.state, time: Game.time, lives: Game.lives },
       ps: Game.players.map(packEntity),
       m: packEntity(Game.monster),
-      ar: {
-        rocks: Arena.rocks.map((r) => ({ seed: r.seed, x: r.x, y: r.y, hp: r.hp, age: r.age, life: r.life, flash: r.flash, wobble: r.wobble })),
-        rubble: Arena.rubble,
-        falling: Arena.falling,
-      },
+      ar: Arena.pack(),
       ev: this.events,
     };
     for (const k in this.clients) {
@@ -327,7 +324,7 @@ const Net = {
         this.fail(msg.why);
         break;
       case 'lobby':
-        this.lobby = { players: msg.players, monsterKey: msg.monsterKey };
+        this.lobby = { players: msg.players, monsterKey: msg.monsterKey, arenaKey: msg.arenaKey || 'random' };
         break;
       case 'start':
         Game.startClientFight(msg);
@@ -388,12 +385,7 @@ const Net = {
     this.applyEntity(Game.monster, s.m);
     if (Game.monster.atk && Game.monster.atk.cfg == null) Game.monster.atk = null;
 
-    Arena.rocks = s.ar.rocks.map((r) => {
-      const sh = this.rockShape(r.seed);
-      return Object.assign({ r: sh.r, verts: sh.verts, cracks: sh.cracks }, r);
-    });
-    Arena.rubble = s.ar.rubble;
-    Arena.falling = s.ar.falling;
+    Arena.unpack(s.ar, (seed) => this.rockShape(seed));
 
     for (const list of [s.ev, s.pe || []]) {
       for (const ev of list) {
@@ -411,7 +403,7 @@ const Net = {
 // Effekte und Sounds mitschneiden, die der Host auslöst – sie werden mit dem nächsten
 // Spielstand an alle geschickt. Persönliche Effekte laufen über personalFX (effects.js).
 (function wrapForNetwork() {
-  for (const name of ['number', 'burst', 'ring', 'banner', 'shake', 'screenFlash']) {
+  for (const name of ['number', 'burst', 'ring', 'banner', 'shake', 'screenFlash', 'spark']) {
     const orig = FX[name];
     FX[name] = function (...args) {
       if (Net.recording && Net.mute === 0) Net.events.push(['f', name, args]);

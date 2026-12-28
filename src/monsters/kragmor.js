@@ -5,7 +5,6 @@
 MONSTER_TYPES.kragmor = {
   name: 'Kragmor',
   difficulty: 2,
-  diffName: 'Mittel',
   desc: ['Gepanzerte Bestie mit', 'Prankenhieben und Glutregen.', 'Bestraft Unachtsamkeit.'],
   weakText: 'Schwachstelle: Kopf · Rücken gepanzert',
   special: 'Wütend: Glutbeben (nicht blockbar)',
@@ -28,6 +27,14 @@ MONSTER_TYPES.kragmor = {
     { name: 'Kopf', max: 45, mult: 1.5 },
     { name: 'Flanke', max: 120, mult: 1.0 },
     { name: 'Rückenstacheln', max: 180, mult: 0.6 },
+  ],
+  breaks: [
+    { key: 'horns', name: 'Hörner', part: 'Kopf', hp: 220, text: 'Hörner abgebrochen!',
+      effectText: 'Ansturm schwächer – kracht länger gegen Wände',
+      mods: { 'Ansturm': { dmg: 0.65, wallStun: 1.5 }, 'Aschensprung': { dmg: 0.8 } } },
+    { key: 'spikes', name: 'Rückenstacheln', part: 'Rückenstacheln', hp: 260, text: 'Rückenpanzer zerbrochen!',
+      effectText: 'Rücken verwundbar · weniger Glutregen',
+      partMult: { 'Rückenstacheln': 1.25 }, mods: { 'Glutregen': { count: 0.6 } } },
   ],
   attacks: [
     { kind: 'cone', name: 'Prankenhieb', dir: 'front', maxD: 200, w: 5,
@@ -80,13 +87,14 @@ MONSTER_TYPES.kragmor = {
     ctx.lineCap = 'butt';
     ctx.restore();
 
-    // Rückenstacheln (gepanzert)
+    // Rückenstacheln (gepanzert; zerbrochen: nur Stümpfe)
     ctx.fillStyle = C.dark;
+    const spikeLen = m.broken.spikes ? 1.02 : 1.3 - m.wear('spikes') * 0.12;
     for (let i = -3; i <= 3; i++) {
       const ang = Math.PI + i * 0.32;
       ctx.beginPath();
       ctx.moveTo(Math.cos(ang - 0.12) * r * 0.85, Math.sin(ang - 0.12) * r * 0.85);
-      ctx.lineTo(Math.cos(ang) * r * 1.3, Math.sin(ang) * r * 1.3);
+      ctx.lineTo(Math.cos(ang) * r * spikeLen, Math.sin(ang) * r * spikeLen);
       ctx.lineTo(Math.cos(ang + 0.12) * r * 0.85, Math.sin(ang + 0.12) * r * 0.85);
       ctx.closePath();
       ctx.fill();
@@ -111,28 +119,47 @@ MONSTER_TYPES.kragmor = {
     }
 
     // Körper
-    ctx.fillStyle = C.body;
+    ctx.fillStyle = litFill(ctx, m, 0, 0, r, C.body);
     fillCircle(ctx, 0, 0, r);
     ctx.strokeStyle = C.dark;
     ctx.lineWidth = 4;
     ctx.stroke();
-    ctx.fillStyle = C.plate;
-    for (let i = 0; i < 3; i++) fillEllipse(ctx, -r * 0.15 - i * r * 0.25, 0, r * 0.18, r * 0.5 - i * 6);
+    bodyTexture(ctx, 0, 0, r, r, 60, 'rgba(40,26,16,0.32)', 'fur', 21);
+    bodyTexture(ctx, 0, 0, r, r, 22, 'rgba(255,230,200,0.13)', 'fur', 22);
+    for (let i = 0; i < 3; i++) {
+      const px = -r * 0.15 - i * r * 0.25;
+      ctx.fillStyle = litFill(ctx, m, px, 0, r * 0.5, C.plate);
+      fillEllipse(ctx, px, 0, r * 0.18, r * 0.5 - i * 6);
+      ctx.strokeStyle = 'rgba(30,20,12,0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
 
     // Kopf (Schwachstelle)
-    ctx.fillStyle = C.body;
+    ctx.fillStyle = litFill(ctx, m, r * 0.85, 0, r * 0.5, C.body);
     fillCircle(ctx, r * 0.85, 0, r * 0.5);
     ctx.strokeStyle = C.dark;
     ctx.lineWidth = 3;
     ctx.stroke();
     ctx.fillStyle = C.horn;
+    const hw = m.wear('horns');
+    const hornK = m.broken.horns ? 0.35 : hw > 0.7 ? 0.85 : 1;
     for (const s of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(r * 0.8, s * r * 0.3);
-      ctx.lineTo(r * 0.35, s * r * 0.75);
+      ctx.lineTo(r * (0.8 - 0.45 * hornK), s * r * (0.3 + 0.45 * hornK));
       ctx.lineTo(r * 0.95, s * r * 0.42);
       ctx.closePath();
       ctx.fill();
+      if (hw > 0.35) {   // Risse im Horn
+        ctx.strokeStyle = 'rgba(60,40,30,0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(r * 0.72, s * r * 0.4);
+        ctx.lineTo(r * 0.62, s * r * 0.47);
+        ctx.lineTo(r * 0.6, s * r * 0.56);
+        ctx.stroke();
+      }
     }
     // Maul (beim Brüllen/Glutregen offen)
     if (P.mouth > 0 || P.lift > 0.2) {
